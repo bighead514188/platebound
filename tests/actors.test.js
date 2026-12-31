@@ -51,6 +51,35 @@ test('all noodle bends and the chef animation have finite mesh bounds', () => {
   }
 })
 
+test('the wheat strand stays thin in all material combinations and during co-op moves', () => {
+  const noodle = createActor(1)
+  const strand = noodle.root.getObjectByName('wheat-strand')
+  assert.ok(strand?.isMesh)
+  const { position, uv } = strand.geometry.attributes
+  const poses = [
+    ...Array.from({ length: 8 }, (_, soft) => ({ soft })),
+    { soft: 1, action: 'handle', actionTime: 0.8 },
+    { soft: 2, action: 'crank', actionTime: 0.5 },
+    { soft: 0, hard: 'frozen' },
+  ]
+  for (const pose of poses) {
+    measure(noodle, pose)
+    // Cross-sections are the rows of the UV map. Measure the longest chord
+    // of each ring, so leaning or bending the noodle cannot inflate the result.
+    const rings = new Map()
+    for (let i = 0; i < position.count; i++) {
+      const row = uv.getY(i)
+      if (!rings.has(row)) rings.set(row, [])
+      rings.get(row).push(strand.localToWorld(new Vector3().fromBufferAttribute(position, i)))
+    }
+    let diameter = 0
+    for (const ring of rings.values()) {
+      for (const v of ring) for (const w of ring) diameter = Math.max(diameter, v.distanceTo(w))
+    }
+    assert.ok(diameter > 0 && diameter <= 0.098, JSON.stringify({ pose, diameter }))
+  }
+})
+
 test('the opening keeps both heroes in frame and lands them at the gameplay spawn', () => {
   const scene = new Scene()
   const actors = [0, 1].map(createActor)

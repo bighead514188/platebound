@@ -203,16 +203,18 @@ function guide(returnTo) {
     ['跳跃', '空格', 'J'],
     ['互动', 'E', 'K'],
     ['形变 / 选段', 'Q', 'L'],
+    ['转动镜头', 'Z / X', 'U / O'],
+    ['俯瞰', 'C', 'I'],
   ]
   const instructions = touch
     ? '<p>拖动左侧摇杆移动，同时点右侧按钮跳跃或互动。面包点「变形」折叠或卷起，挂面点「选段」切换要煮软或烘硬的部位。</p>' +
-      '<p>竖屏上下分屏，横屏左右分屏。拖动画面空白处可环顾四周。点右上角暂停可回溯存档。</p>'
+      '<p>竖屏上下分屏，横屏左右分屏。出桶后拖动画面可转向，点地图图标可俯瞰。点右上角暂停可回溯存档。</p>'
     : '<table><tr><th></th><th>面包 · 1P</th><th>挂面 · 2P</th></tr>' +
       rows
         .map(([title, a, b]) => '<tr><td>' + title + '</td><td>' + kbd(a) + '</td><td>' + kbd(b) + '</td></tr>')
         .join('') +
       '</table><p>面包能折叠、卷曲，吸水后更重。挂面能选择前端、中段、后端或全身，在火焰和水汽旁改变软硬。</p>' +
-      '<hr><p>拖动各自画面可环顾四周。联机时双方均用左侧按键，各控制一人。<br>' +
+      '<hr><p>出桶后可独立转动镜头，移动方向跟随画面。联机时双方均用左侧按键，各控制一人。<br>' +
       kbd('R') +
       ' 回溯当前存档　' +
       kbd('Esc') +
@@ -480,7 +482,18 @@ function victory() {
   $('#home').onclick = home
 }
 
-for (const s of sides) s.innerHTML = '<div class="identity"></div>'
+for (const [i, s] of sides.entries()) {
+  s.innerHTML =
+    '<div class="identity"></div><button class="overlook" aria-pressed="false" aria-label="' +
+    (i ? '挂面' : '面包') +
+    '俯瞰" title="俯瞰 · ' +
+    (i ? 'I' : 'C') +
+    '"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"><path d="M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg></button>'
+  s.querySelector('button').onclick = (e) => {
+    view?.turn(i, 0)
+    e.currentTarget.blur()
+  }
+}
 const softNames = ['硬直', '前端软', '中段软', '前中软', '后端软', '两端软', '中后软', '全软']
 function status(p, i) {
   const surface = { frozen: '冰冻', baked: '烘硬' }[p.hard]
@@ -548,6 +561,16 @@ function updateHUD(s) {
   }
   s.players.forEach((p, i) => {
     const side = sides[i]
+    const cam = view?.orientation(i)
+    if (cam) {
+      const yaw = cam.yaw.toFixed(3)
+      if (side.dataset.yaw !== yaw) side.dataset.yaw = yaw
+      const wide = String(cam.overhead)
+      if (side.dataset.overhead !== wide) {
+        side.dataset.overhead = wide
+        side.querySelector('.overlook').setAttribute('aria-pressed', wide)
+      }
+    }
     for (const axis of ['x', 'y', 'z']) {
       const value = p[axis].toFixed(2)
       if (side.dataset[axis] !== value) side.dataset[axis] = value
@@ -607,13 +630,13 @@ function inputs(i) {
   const [left, right, up, down, jump, act, skill] = controls[i].map(active)
   const axis = (j) => (Math.abs(gamepad?.axes[j]) > 0.2 ? gamepad.axes[j] : 0)
   const button = (j) => !!gamepad?.buttons[j]?.pressed
-  return {
+  return view.orient(role ?? i, {
     x: right - left || pad?.x || axis(0),
     z: down - up || pad?.z || axis(1),
     jump: jump || !!pad?.jump || button(0),
     act: act || !!pad?.act || button(2),
     skill: skill || !!pad?.skill || button(3),
-  }
+  })
 }
 window.addEventListener('blur', release)
 document.addEventListener('visibilitychange', () => {
@@ -659,6 +682,13 @@ addEventListener('keydown', (e) => {
   if (!demo && !e.repeat && k === 'KeyR') {
     e.preventDefault()
     reset(state.cp)
+    return
+  }
+  const cameraKeys = ['KeyZ', 'KeyX', 'KeyC', 'KeyU', 'KeyO', 'KeyI']
+  const cmd = cameraKeys.indexOf(k)
+  if (cmd >= 0) {
+    e.preventDefault()
+    if (!e.repeat) view.turn(role ?? Math.floor(cmd / 3), [1, -1, 0][cmd % 3])
     return
   }
   if (controls.flat().includes(k)) {

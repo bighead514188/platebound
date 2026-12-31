@@ -350,7 +350,7 @@ export function createTransmission(scene) {
   body.post(brass, -1.424, 0.87, 0.629, 0.142, 0.092, half)
   body.finish()
   return (s, t) => {
-    root.visible = s.players.some((p) => p.z - spots.crank.z < 24 && p.z - spots.crank.z > -8)
+    root.visible = s.players.some((p) => hypot(p.x - spots.crank.x, p.z - spots.crank.z) < 29)
     if (!root.visible) return
     const n = s.players[1]
     const engaged = n.action === 'crank'
@@ -384,7 +384,8 @@ export function cutTiming(s) {
 
 function slides(scene) {
   const q = surfaces.drawer
-  const root = group(scene, q.x, q.y, q.z - q.d / 2)
+  const root = group(scene, q.x, q.y, q.z + q.d / 2)
+  root.rotation.y = Math.PI
   const base = casting(root)
   const stages = [group(root), group(root), group(root)]
   const pieces = stages.map((stage) => casting(stage))
@@ -413,14 +414,9 @@ function slides(scene) {
   for (const part of pieces) part.finish()
   base.finish()
 
-  const lock = group(scene, spots.handle.x, spots.handle.y, -54.9)
+  const lock = group(scene, spots.handle.x, spots.handle.y, spots.handle.z + 0.65)
+  lock.rotation.y = PI
   const links = casting(lock)
-  links.pipe(bronze, 0.061, [
-    [spots.knife.x - spots.handle.x, 0.064, spots.knife.z + 54.9],
-    [-3.56, 0.064, 0.72],
-    [-3.25, 0.064, 0.14],
-    [-1.15, 0.064, 0.123],
-  ])
   links.box(enamel, -1.176, 0.218, 0.113, 0.516, 0.42, 0.651, 0.051)
   links.post(brass, -1.172, 0.223, 0.443, 0.137, 0.073, half)
   for (const d of [-1, 1]) {
@@ -428,6 +424,27 @@ function slides(scene) {
     links.box(brass, d * 0.79, 0.055, 0.206, 0.071, 0.028, 1.284)
   }
   links.finish()
+  // The jaw has two straight guides and a curved tip. Three inspection
+  // windows respond to the actual shape presented to the lock.
+  const profile = group(lock, -1.23, 0.47, 0.07)
+  profile.rotation.x = -0.71
+  const jaw = casting(profile)
+  jaw.box(enamel, 0, 0.29, 0, 1.046, 0.71, 0.18, 0.08)
+  jaw.box(iron, 0, 0.3, 0.095, 0.967, 0.616, 0.058, 0.024)
+  jaw.pipe(brass, 0.038, [
+    [-0.33, 0.339, 0.148],
+    [-0.33, 0.475, 0.149],
+    [-0.225, 0.538, 0.149],
+    [0.28, 0.538, 0.149],
+    [0.369, 0.476, 0.149],
+    [0.369, 0.351, 0.149],
+    [0.29, 0.311, 0.149],
+  ])
+  const windows = [-0.289, 0, 0.289].map((x) => {
+    jaw.post(brass, x, 0.158, 0.137, 0.104, 0.054, half)
+    return lamp(profile, x, 0.158, 0.17, 0.07)
+  })
+  jaw.finish()
   const safety = lamp(lock, -1.172, 0.223, 0.48, 0.092)
   const bolt = casting(lock)
   bolt.post(silver, -0.96, 0.209, 0.154, 0.083, 0.75, 0, half)
@@ -442,7 +459,11 @@ function slides(scene) {
     for (let i = 0; i < stages.length; i++) {
       stages[i].position.z = Math.max(0, progress * (q.d - 0.158) - (2 - i) * 1.757)
     }
-    const { release } = cutTiming(s)
+    const release = Number(s.flags.latch)
+    for (const [j, light] of windows.entries()) {
+      const seated = s.flags.drawer || !!(n.soft & (4 >> j)) === (j === 2)
+      light(seated, release ? 1.05 : 0.19)
+    }
     safety(release > 0.86, s.flags.drawer ? 0.28 : 0.97)
     catchPin.position.x = -0.362 * release
   }
@@ -451,12 +472,12 @@ function slides(scene) {
 export function createMachinery(scene) {
   const systems = [balance, whirlpool, slides].map((build, i) => {
     const node = group(scene)
-    const z = [spots.weight.z, spots.pot.z, spots.handle.z][i]
-    return { node, z, update: build(node) }
+    const { x, z } = [spots.weight, spots.pot, spots.handle][i]
+    return { node, x, z, update: build(node) }
   })
   return (s, t) => {
-    for (const { node, z, update } of systems) {
-      node.visible = s.players.some((p) => p.z - z < 24 && p.z - z > -8)
+    for (const { node, x, z, update } of systems) {
+      node.visible = s.players.some((p) => hypot(p.x - x, p.z - z) < 30)
       if (node.visible) update(s, t)
     }
   }

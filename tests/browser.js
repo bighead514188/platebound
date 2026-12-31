@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { access } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { runServer } from './ws-client.js'
-import { checkHud, enterFromIntro } from './hud.js'
+import { assertNoPuzzleAnswers, checkHud, enterFromIntro } from './hud.js'
 
 const bread = '.bread .identity'
 const noodle = '.noodle .identity'
@@ -99,6 +99,8 @@ test('production UI • local intro, controls, pause, rewind, room and sync', { 
   const host = await player(t, url, 'host', errors)
   await host.locator('#guide').click()
   await host.locator('#modal table').filter({ hasText: '形变' }).waitFor()
+  assertNoPuzzleAnswers(await host.locator(dialog).innerText())
+  assert.match(await host.locator('#show').innerText(), /剧透/)
   await host.locator('#done').click()
   await host.locator('#local').click()
   await enterFromIntro(host)
@@ -119,6 +121,8 @@ test('production UI • local intro, controls, pause, rewind, room and sync', { 
   )
   await host.keyboard.press('Escape')
   assert.doesNotMatch(await host.locator(dialog).innerText(), /解开两侧|踩着罐头|卡扣|卡槽|插销/)
+  assertNoPuzzleAnswers(await host.locator(dialog).innerText())
+  assert.equal(await host.locator('#show').count(), 0)
   await host.locator('#saves').click()
   await host.locator('#saved').waitFor()
   assert.equal(await host.locator('#saved option').count(), 1)
@@ -148,3 +152,78 @@ test('production UI • local intro, controls, pause, rewind, room and sync', { 
   await guest.locator(dialog).waitFor({ state: 'hidden' })
   assert.deepEqual(errors, [])
 })
+
+test(
+  'returning players turn each view separately, move relative to it and toggle overhead',
+  {
+    timeout: 180000,
+  },
+  async (t) => {
+    const url = (await runServer(t)).replace('ws://', 'http://').replace('/play', '/')
+    const errors = []
+    const page = await player(t, url, 'camera', errors)
+    // A saved game only stores the furthest checkpoint. Reload this isolated
+    // profile and exercise the production Continue dialog, with no state hooks.
+    await page.evaluate(() => {
+      localStorage.setItem('plate.best', '1')
+      localStorage.setItem('plate.options', JSON.stringify({ quality: 'fast' }))
+    })
+    await page.reload()
+    await page.locator('#local').click()
+    await page.locator('#again').click()
+    const hud = page.locator('#hud[data-cp="1"]')
+    await hud.waitFor()
+    const wide = (role, active) => hud.locator('.' + role + '[data-overhead="' + active + '"] .overlook')
+    await wide('bread', false).waitFor()
+    await wide('noodle', false).waitFor()
+    assertNoPuzzleAnswers(await hud.innerText())
+    assertNoPuzzleAnswers(await page.locator('#lesson').textContent())
+    assert.equal(await hud.locator('.tag, .tip').count(), 0)
+
+    const aim = (breadYaw, noodleYaw) =>
+      page.waitForFunction(
+        (yaw) =>
+          [...document.querySelectorAll('#hud .side')].every(
+            (side, role) => Math.abs(Number(side.dataset.yaw) - yaw[role]) < 0.05
+          ),
+        [breadYaw, noodleYaw]
+      )
+    const left = Math.PI / 2
+    await aim(0, 0)
+    await page.keyboard.press('KeyZ')
+    await aim(left, 0)
+    await page.keyboard.press('KeyO')
+    await aim(left, -left)
+    // For the two opposing quarter turns, forward must travel in opposite
+    // world X directions and almost not at all in Z.
+    const start = await hud
+      .locator('.side')
+      .evaluateAll((sides) => sides.map((s) => ({ x: Number(s.dataset.x), z: Number(s.dataset.z) })))
+    await pressUntil(page, 'KeyW', () =>
+      pressUntil(page, 'ArrowUp', () =>
+        page.waitForFunction(
+          (initial) =>
+            [...document.querySelectorAll('#hud .side')].every((side, role) => {
+              const dx = Number(side.dataset.x) - initial[role].x
+              const dz = Number(side.dataset.z) - initial[role].z
+              return (role ? dx > 0.4 : dx < -0.4) && Math.abs(dz) < 0.25
+            }),
+          start
+        )
+      )
+    )
+    await page.keyboard.press('KeyX')
+    await page.keyboard.press('KeyU')
+    await aim(0, 0)
+    await page.keyboard.press('KeyC')
+    await wide('bread', true).waitFor()
+    await wide('noodle', false).waitFor()
+    await wide('noodle', false).click()
+    await wide('noodle', true).waitFor()
+    await wide('bread', true).click()
+    await wide('bread', false).waitFor()
+    await page.keyboard.press('KeyI')
+    await wide('noodle', false).waitFor()
+    assert.deepEqual(errors, [])
+  }
+)

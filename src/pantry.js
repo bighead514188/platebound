@@ -66,6 +66,7 @@ function press(parent, mat) {
 }
 
 function porcelain(pressure) {
+  if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = pressure ? 384 : 768
   const c = canvas.getContext('2d')
@@ -171,8 +172,11 @@ function dial(parent, mat, texture, pressure) {
   }
 }
 
-function clock(root, mat) {
-  const frame = group(root, -1.95, 8.5, -30.95)
+function clock(root, mat, face) {
+  const frame = group(root, -12.5, 9.4, -41)
+  frame.rotation.y = 0.39
+  frame.userData.overhead = true
+  frame.userData.obstacle = { x: -12.5, z: -41, y: 12.8, r: 2.9 }
   const housing = group(frame)
   housing.scale.setScalar(2.47)
   housing.rotation.x = 0.134
@@ -194,17 +198,30 @@ function clock(root, mat) {
   b.box(brass, 0, 2.51, -0.44, 2.95, 0.246, 0.41)
   b.box(enamel, 0, 2.76, -0.44, 2.53, 0.344, 0.338)
   b.finish()
-  return dial(housing, mat, porcelain(false), false)
+  return dial(housing, mat, face, false)
 }
 
 // A riveted hot-water tank and a smaller green return vessel. Large curves and
 // the flanges are real silhouettes even at grazing angles from the prep benches.
-function boiler(root, mat, texture, side, z) {
-  const vessel = group(root, side * 9.71, 0, z)
+function boiler(root, mat, texture, side, x, z) {
+  const vessel = group(root, x, 0, z)
+  vessel.userData.obstacle = { x, z, y: 12.9, r: 2.84 }
   vessel.rotation.y = -side * 0.65
   const b = press(vessel, mat)
   const r = side > 0 ? 2.12 : 1.79
-  const tank = side > 0 ? copper : enamel
+  const tank = side > 0 ? enamel : copper
+  b.rod(iron, r + 0.39, [0, -6, 0], [0, -0.169, 0], 28)
+  for (const h of [-5.58, -0.34]) b.rim(bronze, 0, h, 0, r + 0.41, 0.11, PI / 2)
+  for (let i = 0; i < 20; i++) {
+    const a = (i * PI) / 10
+    b.rod(
+      tin,
+      0.043,
+      [(r + 0.38) * sin(a), -5.52, (r + 0.38) * cos(a)],
+      [(r + 0.38) * sin(a), -0.442, (r + 0.38) * cos(a)],
+      5
+    )
+  }
   b.rod(iron, r + 0.061, [0, -0.38, 0], [0, 0.48, 0], 40)
   b.rod(tank, r, [0, 0.41, 0], [0, 5.64, 0], 44)
   b.shape(new T.SphereGeometry(1, 36, 14, 0, 2 * PI, 0, PI / 2).scale(r, 1.56, r), tank, 0, 5.59, 0)
@@ -220,13 +237,21 @@ function boiler(root, mat, texture, side, z) {
   b.rod(brass, 0.68, [0, 7.43, 0], [0, 7.69, 0], 24)
   b.rod(iron, 0.34, [0, 7.61, 0], [0, 12.12, 0], 20)
   for (const y of [8.039, 11.86]) b.rod(brass, 0.423, [0, y, 0], [0, y + 0.19, 0], 18)
+  // Route the flues into brick piers on either side of the glazing.
+  const local = (dx, dy, dz) => V(dx, dy, dz).applyAxisAngle(up, -vessel.rotation.y).toArray()
+  const outlet = side > 0 ? 55 - x : -23 - x
+  const kink = side > 0 ? -5.72 : 0
   b.pipe(copper, 0.335, [
     [0, 12.12, 0],
-    [0.11 * side, 12.61, 0],
-    [0.48 * side, 12.96, 0],
-    [2.32 * side, 13, 0],
-    [7.48 * side, 13, 0],
+    local(side * 0.16, 12.66, kink * 0.023),
+    local(side * 0.58, 12.94, kink * 0.118),
+    local(side * 1.8, 13, kink * 0.54),
+    local(side * 3.35, 13, kink * 0.96),
+    local(side * 4.54, 13, kink),
+    local(outlet, 13, kink),
   ])
+  b.rod(bronze, 0.777, local(outlet - 0.31 * side, 13, kink), local(outlet - 0.83 * side, 13, kink), 22)
+  b.rod(brass, 0.55, local(outlet - 0.86 * side, 13, kink), local(outlet - 1.16 * side, 13, kink), 22)
   // Pressure tap, thermosiphon and twin sight-glass guards.
   for (const s of [-1, 1]) {
     const x = r * 0.724 * s
@@ -322,49 +347,215 @@ function harvest(root, mat, x, y, z, kind) {
   }
 }
 
-export function createPantry(scene) {
-  const map = atlasTexture(1)
-  const metal = new T.MeshStandardMaterial({ vertexColors: true, map, roughness: 0.367, metalness: 0.49 })
-  const veg = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.61, side: T.DoubleSide })
-  const gauge = porcelain(true)
-  const root = group(scene)
-  const clocks = [
-    clock(root, metal),
-    boiler(root, metal, gauge, 1, -24.2),
-    boiler(root, metal, gauge, -1, -57.3),
+// The old ticket carousel stands between the two kitchens. The clocks face
+// the two cooking aisles, with a view of the escapement from the bakery.
+function carousel(root, metal, face) {
+  const landmark = group(root, 17, 0, -9.8)
+  landmark.userData.obstacle = { x: 17, z: -9.8, r: 3.09, y: 14.27 }
+  const b = press(landmark, metal)
+  const flat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.73 })
+  const paper = press(landmark, flat)
+  const trims = [
+    [-5.58, 5.72, 0.69, bronze],
+    [-5.13, 5.39, 0.23, brass],
+    [-1.91, 4.83, 0.18, copper],
+    [-0.42, 5.19, 0.43, iron],
+    [-0.162, 5.4, 0.14, brass],
+    [0.117, 5.09, 0.34, bronze],
+    [2.327, 4.85, 0.159, brass],
+    [4.64, 5.119, 0.427, copper],
+    [4.91, 5.39, 0.19, brass],
+    [9.45, 5.12, 0.31, bronze],
+    [9.73, 5.39, 0.253, brass],
   ]
-  const bunches = []
-  const looms = [
-    [
-      [-12.35, 7.21, -14.33],
-      [-6.71, 7.67, -25.08],
-    ],
-    [
-      [-13.85, 9.11, -26.67],
-      [13.88, 10.36, -41.93],
-    ],
-    [
-      [13.54, 8.6, -48.13],
-      [6.81, 8.26, -60.25],
-    ],
-    [
-      [-13.62, 10.23, -73.03],
-      [13.86, 11.52, -61.17],
-    ],
-  ]
-  looms.forEach(([a, b], i) => {
-    const row = group(root)
-    rail(row, metal, a, b)
-    for (const k of [0.19, 0.46, 0.81]) {
-      const at = V(...a).lerp(V(...b), k)
-      if (Math.abs(at.x) > 6.82)
-        bunches.push(harvest(row, veg, ...at.toArray(), (k === 0.46) !== (i % 2 === 1) ? 'basil' : 'peppers'))
+  b.box(enamel, 0, 1.87, 0, 4.5, 15.74, 4.5)
+  for (const [y, w, h, c] of trims) b.box(c, 0, y, 0, w, h, w)
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      const x = 2.214 * sx,
+        z = 2.214 * sz
+      b.rod(brass, 0.147, [x, -5.16, z], [x, 9.82, z], 12)
+      for (const y of [-1.31, 0.32, 4.27, 5.2, 8.97]) {
+        b.rod(copper, 0.231, [x, y - 0.18, z], [x, y + 0.18, z], 12)
+        b.rod(brass, 0.256, [x, y - 0.051, z], [x, y + 0.051, z], 12)
+      }
+      b.ball(brass, x, 9.964, z, 0.211, 0.251, 0.211)
     }
+  const update = []
+  for (const side of [-1, 1]) {
+    const frame = group(landmark, side * 2.467, 7.157, 0)
+    frame.rotation.y = (side * PI) / 2
+    frame.scale.setScalar(1.842)
+    update.push(dial(frame, metal, face, false))
+    b.box(iron, 2.29 * side, 3.31, 0, 0.17, 1.76, 3.95)
+    for (let i = -2; i <= 2; i++) {
+      const z = i * 0.751,
+        h = 1.13 + 0.31 * cos(i * 17)
+      b.rod(brass, 0.068, [side * 2.418, 3.929, z - 0.31], [side * 2.418, 3.929, z + 0.31], 8)
+      paper.box(
+        i === 1 ? 0xe1aa64 : 0xffedb6,
+        side * 2.41,
+        3.893 - h * 0.5,
+        z,
+        0.03,
+        h,
+        0.592,
+        0,
+        0,
+        0.037 * side
+      )
+      for (let k = 0; k < 4; k++)
+        paper.box(
+          k ? 0x746653 : red,
+          side * 2.464,
+          3.73 - 0.119 * k,
+          z,
+          0.018,
+          0.039,
+          k ? 0.29 + 0.134 * sin(i * 3 + k) : 0.42
+        )
+      b.ball(copper, side * 2.502, 3.93, z, 0.093, 0.093, 0.093)
+    }
+    b.box(black, 0, 6.955, side * 2.276, 3.99, 3.87, 0.093)
+    for (let i = -2; i <= 2; i++) {
+      const y = 6.093 + 0.32 * cos(i * 1.43)
+      b.rod(brass, 0.036, [i * 0.624, y, side * 2.347], [i * 0.624, 8.87, side * 2.347], 8)
+      b.rod(copper, 0.095, [i * 0.624, y, side * 2.347], [i * 0.624, y + 0.84, side * 2.347], 8)
+    }
+    for (const h of [-4.28, -3.45, -2.62, -1.19, 0.851, 1.604]) {
+      b.box(0x416260, 2.3 * side, h, 0, 0.1, 0.688, 3.94)
+      b.box(brass, 2.41 * side, h, 0, 0.073, 0.228, 0.868)
+      b.box(black, 2.46 * side, h, 0, 0.056, 0.11, 0.671)
+      b.box(0x426361, 0, h, 2.3 * side, 3.944, 0.688, 0.1)
+      b.box(brass, 0, h, 2.41 * side, 0.868, 0.228, 0.073)
+      b.box(black, 0, h, 2.46 * side, 0.671, 0.111, 0.056)
+    }
+  }
+  // Both sides of a gear are on one axle, so they can share a single draw.
+  for (const [x, y, r, speed] of [
+    [-0.671, 7.504, 1.047, 1],
+    [0.853, 6.29, 0.758, -1.4],
+  ]) {
+    const wheel = group(landmark, x, y, 0)
+    const cog = press(wheel, metal)
+    for (const side of [-1, 1]) {
+      const z = side * 2.522
+      cog.rim(brass, 0, 0, z, r * 0.859, r * 0.149, 0, 30)
+      for (let i = 0; i < 20; i++) {
+        const a = (i * PI) / 10
+        cog.box(brass, r * sin(a), r * cos(a), z, 0.179 * r, 0.254 * r, 0.18, 0, 0, -a)
+        if (i % 5 === 0) cog.box(copper, 0, 0, z, 0.133 * r, r * 1.78, 0.161, 0, 0, (i * PI) / 20)
+      }
+      cog.rod(brass, 0.208, [0, 0, z], [0, 0, z + 0.241 * side])
+    }
+    cog.finish()
+    update.push((t) => {
+      wheel.rotation.z = speed * (0.35 * t + 0.025 * sin(t * 7))
+    })
+  }
+  // The roof is a fluted copper cloche. Its handle and brass ribs also
+  // read in top-down play, where the clock faces can only be seen edge-on.
+  const bells = [
+    [0, 9.85],
+    [2.76, 9.85],
+    [2.93, 9.99],
+    [2.93, 10.21],
+    [2.65, 10.3],
+    [2.512, 10.58],
+    [2.431, 11.04],
+    [2.208, 11.59],
+    [1.846, 12.042],
+    [1.31, 12.397],
+    [0.757, 12.6],
+    [0.219, 12.7],
+    [0, 12.72],
+  ]
+  b.shape(
+    new T.LatheGeometry(
+      bells.map((p) => new T.Vector2(...p)),
+      48
+    ),
+    copper,
+    0,
+    0,
+    0
+  )
+  for (const [y, r] of [
+    [10.011, 2.922],
+    [10.352, 2.603],
+    [12.564, 0.797],
+  ])
+    b.rim(brass, 0, y, 0, r, 0.073, PI / 2, 48)
+  for (let i = 0; i < 12; i++) {
+    const a = (i * PI) / 6
+    b.pipe(
+      brass,
+      0.034,
+      bells.slice(4, 11).map(([r, y]) => [r * sin(a), y + 0.026, r * cos(a)])
+    )
+  }
+  b.rod(bronze, 0.262, [0, 12.55, 0], [0, 13.07, 0], 18)
+  b.rim(brass, 0, 13.34, 0, 0.471, 0.105)
+  b.finish()
+  paper.finish()
+  return (t) => {
+    for (const tick of update) tick(t)
+  }
+}
+
+export function createPantry(scene) {
+  const map = typeof document === 'undefined' ? null : atlasTexture(1)
+  const metal = new T.MeshStandardMaterial({
+    vertexColors: true,
+    map,
+    bumpMap: map,
+    bumpScale: 0.018,
+    roughness: 0.369,
+    metalness: 0.49,
   })
+  const veg = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.61, side: T.DoubleSide })
+  const gauge = porcelain(true),
+    face = porcelain(false)
+  const root = group(scene)
+  const moving = [
+    clock(root, metal, face),
+    carousel(root, metal, face),
+    boiler(root, metal, gauge, -1, -17.8, -29.4),
+    boiler(root, metal, gauge, 1, 47, -23.5),
+  ]
+  const rails = [
+    [
+      [-15.69, 7.51, -13.66],
+      [-11.87, 8.26, -25.76],
+    ],
+    [
+      [18.83, 10.54, -16.88],
+      [11.45, 9.58, -31.81],
+    ],
+    [
+      [-20.48, 10.65, -46.37],
+      [-1.71, 12.36, -53.15],
+    ],
+    [
+      [21.25, 13.04, -56.71],
+      [45.61, 11.65, -53.98],
+    ],
+    [
+      [43.79, 10.58, -39.75],
+      [50.2, 12.71, -31.69],
+    ],
+  ]
+  for (const [i, [a, b]] of rails.entries()) {
+    const row = group(root)
+    row.userData.overhead = true
+    row.userData.obstacle = { x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, r: 4.8, y: 13 }
+    rail(row, metal, a, b)
+    for (const k of [0.21, 0.67]) {
+      const at = V(...a).lerp(V(...b), k)
+      moving.push(harvest(row, veg, ...at.toArray(), (k === 0.21) !== (i % 2 === 1) ? 'basil' : 'peppers'))
+    }
+  }
   return (s, t) => {
-    root.visible = s.players.some((p) => p.z > -81)
-    if (!root.visible) return
-    for (const tick of clocks) tick(t)
-    for (const sway of bunches) sway(t)
+    for (const tick of moving) tick(t)
   }
 }

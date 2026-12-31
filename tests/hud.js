@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
 
 // The tutorial may explain controls. The puzzle solution must stay off the HUD.
+export function assertNoPuzzleAnswers(text) {
+  assert.doesNotMatch(text, /[↶◀▶]|卡扣|撬动叉子|解开左扣|等搭档|撬开右扣|跳上台阶|卡槽|插销/)
+  assert.doesNotMatch(text, /阀门|水碗|锅铲|配重|摇柄|风箱|安全锁|抽屉|冷气口|只留中段|只煮前端/)
+}
+
 export async function checkHud(page) {
   const hud = page.locator('#hud[data-cp="0"]')
   await hud.waitFor()
   await hud.locator('#location').filter({ hasText: '垃圾桶' }).waitFor()
   assert.equal(await hud.locator('.tag, .tip').count(), 0, 'A legacy objective marker or hint is present')
-  const text = await hud.innerText()
-  assert.doesNotMatch(text, /[↶◀▶]|桶盖卡扣|撬动叉子|解开左扣|等搭档|撬开右扣|跳上台阶|卡槽|插销/)
+  assertNoPuzzleAnswers(await hud.innerText())
+  assert.equal(await hud.locator('.overlook:visible').count(), 0, 'Camera rotation is disabled in the bin')
   const positions = await hud
     .locator('.side')
     .evaluateAll((sides) => sides.map(({ dataset: p }) => [Number(p.x), Number(p.y), Number(p.z)]))
@@ -25,6 +30,7 @@ export async function enterFromIntro(page, touch = false) {
   await Promise.all([lesson.waitFor({ state: 'visible' }), touch ? skip.tap() : skip.click()])
   const positions = await checkHud(page)
   assert.match(await lesson.textContent(), /移动.*跳跃/)
+  assertNoPuzzleAnswers(await lesson.textContent())
   assert.equal(await page.locator('dialog[open]').count(), 0, 'The welcome panel must not stop play')
   assert.ok(
     await page.locator('#pause').evaluate((button) => {

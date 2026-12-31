@@ -15,6 +15,13 @@ function sculpt() {
   const geo = new T.BufferGeometry()
   const xyz = Float32Array.from(face.xyz, (x) => x / 10000)
   const count = xyz.length / 3
+  // Keep the open lower edge of the neck tucked into the jacket while the
+  // wearer looks down at the worktop and turns toward a moving utensil.
+  for (let j = 0; j < xyz.length; j += 3) {
+    const w = smoothstep(-xyz[j + 1], 0.83, 1.18)
+    xyz[j] *= 1 - 0.56 * w
+    xyz[j + 2] *= 1 - 0.44 * w
+  }
   const indices = []
   for (let i = 0; i < face.quads.length; i += 4) {
     const [a, b, d, e] = face.quads.slice(i, i + 4)
@@ -150,6 +157,7 @@ export function portrait(head, guest, batch, grain) {
     }
   }
   if (guest) {
+    h.ball(hair, 0, 0.663, 0.009, 0.661, 0.362, 0.614)
     h.tube(hair, 0.016, [
       [-0.074, 0.051, 0.854],
       [0, 0.076, 0.862],

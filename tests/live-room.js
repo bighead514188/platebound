@@ -1,8 +1,8 @@
-// Optional minute-long integration run. Drive two real clients from their
+// Optional real-time integration run. Drive two real clients from their
 // snapshots, including the network server's normal timing and input sampling.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spots } from '../src/level.js'
+import { checkpoints, spots } from '../src/level.js'
 import { Driver } from './driver.js'
 import { route } from './route.js'
 import { connect, runServer } from './ws-client.js'
@@ -25,7 +25,7 @@ class Plan extends Driver {
   }
 }
 
-test('two WebSocket clients reach the plate with identical snapshots', { timeout: 125000 }, async (t) => {
+test('two WebSocket clients reach the plate with identical snapshots', { timeout: 200000 }, async (t) => {
   const plan = new Plan()
   const url = await runServer(t)
   const host = await connect(t, url)
@@ -38,9 +38,12 @@ test('two WebSocket clients reach the plate with identical snapshots', { timeout
 
   let state,
     packets = 0
+  const visited = new Set()
   async function tick() {
     const [a, b] = await Promise.all(peers.map((p) => p.state()))
     assert.deepEqual(a, b)
+    visited.add(a.cp)
+    assert.ok(!['fall', 'caught', 'hot'].includes(a.sound), 'Unexpected ' + a.sound + ' at ' + a.time)
     packets++
     state = a
   }
@@ -53,8 +56,8 @@ test('two WebSocket clients reach the plate with identical snapshots', { timeout
       key(role, {})
       await tick()
     },
-    async until(test) {
-      const end = state.time + 7
+    async until(test, frames = 360) {
+      const end = state.time + frames / 60 + 1
       while (!test(state)) {
         assert.ok(state.time < end, 'Timed out waiting for ' + test)
         await tick()
@@ -73,7 +76,7 @@ test('two WebSocket clients reach the plate with identical snapshots', { timeout
           key(role, {})
           return
         }
-        assert.ok(state.time < end, 'Unreachable ' + JSON.stringify(target))
+        assert.ok(state.time < end, 'Unreachable ' + JSON.stringify(target) + ' from ' + JSON.stringify(p))
         key(role, { x, z, jump })
         jump = false
         await tick()
@@ -86,6 +89,10 @@ test('two WebSocket clients reach the plate with identical snapshots', { timeout
     for (const [name, args] of plan.commands) await controls[name](...args)
     plan.commands.length = 0
   }
+  assert.deepEqual(
+    [...visited],
+    checkpoints.map((_, i) => i)
+  )
   assert.equal(state.won, true)
   t.diagnostic(`Win at ${state.time.toFixed(2)}s. ${packets} snapshots compared per client.`)
 })

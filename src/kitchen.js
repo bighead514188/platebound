@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { atlasTexture } from './materials.js'
+import { buildHall } from './hall.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const { PI, sin, cos } = Math
@@ -82,6 +83,18 @@ const materials = [
 ]
 function applyFinishes() {
   if (typeof document === 'undefined' || materials[3].map) return
+  // The distant mesh shares its texture across every surface. The UVs
+  // select wood, steel, or painted enamel without splitting the draw.
+  const far = materials[2]
+  far.map = atlasTexture(1)
+  far.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      if(vMapUv.x<1.) diffuseColor.rgb*=texture2D(map,vMapUv).rgb;
+    `
+    )
+  }
   for (const [i, id] of [
     [3, 1],
     [4, 0],
@@ -131,7 +144,15 @@ const proxies = new Map([
 
 // Bake the set dressing at construction, in short runs along the counter.
 // This keeps occluded rooms out of the draw list and avoids one draw per utensil.
-function scenery(scene, offset, mirror = 1, contacts) {
+class IslandDetail extends T.LOD {
+  update(camera) {
+    // A high establishing shot can be farther than the haze cutoff while
+    // still looking directly at an island. Keep its distant silhouette.
+    this.levels.at(-1).distance = camera.position.y > 29 ? 500 : 64
+    super.update(camera)
+  }
+}
+function scenery(scene, contacts, distance = 24) {
   const passes = Array.from({ length: 6 }, () => ({ pos: [], nrm: [], rgb: [], indices: [], uv: [] }))
   const v = new T.Vector3(),
     e = new T.Euler(),
@@ -140,7 +161,7 @@ function scenery(scene, offset, mirror = 1, contacts) {
   function add(geometry, hex, x, y, z, w, h, d, rx = 0, ry = 0, rz = 0) {
     // At distance retain only the silhouette, large patches of colour and lights.
     if (
-      offset !== 0 &&
+      distance > 0 &&
       pass === 0 &&
       geometry !== ring &&
       geometry !== stripe &&
@@ -154,7 +175,8 @@ function scenery(scene, offset, mirror = 1, contacts) {
     }
     if (!colors.has(hex)) colors.set(hex, new T.Color(hex))
     const c = colors.get(hex)
-    const type = pass || finishes.get(hex) || 0
+    const finish = finishes.get(hex) || 0
+    const type = pass || finish
     const { pos, nrm, rgb, indices, uv } = passes[type]
     const { position, normal } = geometry.attributes
     const start = pos.length / 3
@@ -169,7 +191,7 @@ function scenery(scene, offset, mirror = 1, contacts) {
         .applyQuaternion(q)
       nrm.push(v.x, v.y, v.z)
       const ambient = pass === 1 ? 1 : (0.779 + 0.221 * v.y) * (0.88 + 0.12 * (position.getY(i) + 0.5))
-      if (type > 2) {
+      if (type >= 2) {
         if (geometry === bevel || geometry === box) {
           const nx = Math.abs(normal.getX(i)),
             ny = Math.abs(normal.getY(i))
@@ -179,13 +201,18 @@ function scenery(scene, offset, mirror = 1, contacts) {
         } else {
           uv.push(geometry.attributes.uv.getX(i), geometry.attributes.uv.getY(i))
         }
+        if (type === 2) {
+          if (!finish) uv[uv.length - 2] = 2
+          if (finish === 4 || finish === 5) uv[uv.length - 2] -= 0.5 / (materials[2].map?.repeat.x || 0.488)
+          if (finish === 5) uv[uv.length - 1] -= 0.5 / (materials[2].map?.repeat.y || 0.488)
+        }
       }
-      if (type === 4) {
+      if (finish === 4) {
         const lift = hex === walnut ? 0.586 : 1.33
         rgb.push(lift * ambient, lift * ambient, lift * ambient)
-      } else if (type === 5) rgb.push(1.8 * ambient, 1.53 * ambient, 1.22 * ambient)
+      } else if (finish === 5) rgb.push(1.8 * ambient, 1.53 * ambient, 1.22 * ambient)
       else {
-        const gain = type === 3 ? 4.051 : 1
+        const gain = finish === 3 ? 4.051 : 1
         rgb.push(c.r * ambient * gain, c.g * ambient * gain, c.b * ambient * gain)
       }
     }
@@ -197,12 +224,12 @@ function scenery(scene, offset, mirror = 1, contacts) {
     }
   }
   function finish() {
-    const lod = offset !== 0 ? new T.LOD() : null
+    const lod = distance > 0 ? new IslandDetail() : null
     const close = new T.Group()
     if (lod) {
       lod.addLevel(close, 0)
       scene.add(lod)
-      lod.position.set(10 * mirror, 1, offset)
+      lod.position.set(11, 1, 0)
     }
     passes.forEach(({ pos, nrm, rgb, indices, uv }, i) => {
       if (!indices.length) return
@@ -213,20 +240,19 @@ function scenery(scene, offset, mirror = 1, contacts) {
       if (uv.length) geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
       geo.setIndex(indices)
       const mesh = new T.Mesh(geo, materials[i])
-      mesh.scale.x = mirror
+
       if (lod && i !== 1) {
-        mesh.position.set(-10 * mirror, -1, 0)
+        mesh.position.set(-11, -1, 0)
         mesh.receiveShadow = i !== 2
-        if (i === 2) lod.addLevel(mesh, Math.abs(offset) <= 21 ? 32 : 24, 0.04)
+        if (i === 2) lod.addLevel(mesh, distance, 0.04)
         else close.add(mesh)
       } else {
-        mesh.position.z = offset
         scene.add(mesh)
       }
     })
     // Beyond the fog plane even the nearest end of this fourteen-unit run
     // has no remaining contrast. Let the camera retire that batch altogether.
-    if (lod) lod.addLevel(new T.Group(), 57)
+    if (lod) lod.addLevel(new T.Group(), 64)
   }
   return {
     block: add.bind(null, box),
@@ -241,7 +267,7 @@ function scenery(scene, offset, mirror = 1, contacts) {
     fillet: add.bind(null, fillet),
     stripe: add.bind(null, stripe),
     leaf: add.bind(null, leaf),
-    shadow: (x, y, z, w, d = w) => contacts.push([mirror * x, y, z + offset, w, d]),
+    shadow: (x, y, z, w, d = w) => contacts.push([x, y, z, w, d]),
     ring: add.bind(null, ring),
     taper: add.bind(null, shade),
     cup: add.bind(null, bowl),
@@ -259,15 +285,14 @@ function scenery(scene, offset, mirror = 1, contacts) {
 function contactShadows(scene, contacts) {
   const pos = [],
     rgba = [],
-    indices = [],
-    N = 16
+    indices = []
   for (const [x, y, z, w, d] of contacts) {
+    const N = w > 3 ? 16 : 10
     const first = pos.length / 3
     pos.push(x, y + 0.009, z)
     rgba.push(0.032, 0.017, 0.008, 0.66)
     for (const [r, opacity] of [
-      [0.48, 0.56],
-      [0.71, 0.25],
+      [0.53, 0.468],
       [1, 0],
     ]) {
       const start = pos.length / 3
@@ -423,37 +448,6 @@ function pendants(b, i) {
   b.glow(tube, 0xffedac, x, 8.473, 0, 2.535, 0.068, 2.535)
   b.glow(smallBall, 0xfffbdf, x, 8.53, 0, 1.11, 0.881, 1.11)
 }
-function brightWindow(b) {
-  b.block(walnut, 13.823, 4.685, 0, 0.53, 9, 12.01)
-  // Steel factory sash. Uneven colour across panes suggests a city outside
-  // rather than a featureless glowing rectangle behind the mullions.
-  for (let j = 0; j < 5; j++) {
-    for (let i = 0; i < 6; i++) {
-      const c = [0xc2b89b, 0xfbd3a3, 0xffebbf, 0xffe6be, 0xffefcc][j]
-      b.glow(
-        box,
-        (i + j) % 4 === 1 ? 0xffdbab : c,
-        13.51,
-        1.236 + j * 1.711,
-        -4.8 + 1.93 * i,
-        0.12,
-        1.743,
-        1.957
-      )
-    }
-  }
-  for (let k = -3; k <= 3; k++) {
-    b.block(black, 13.322, 4.685, 1.931 * k, 0.244, 8.86, k % 3 === 0 ? 0.195 : 0.102)
-  }
-  for (let i = 0; i < 6; i++) b.block(black, 13.297, 0.352 + i * 1.719, 0, 0.247, 0.113, 11.749)
-  b.block(steel, 13.008, 0.574, 0, 1.463, 0.363, 12.582)
-  b.block(walnut, 13.038, 9.09, 0, 1.317, 0.466, 12.342)
-  for (const i of [-1, 1]) {
-    basil(b, 12.805, 0.755, i * 4.81)
-    b.drum(copper, 12.822, 4.628, i * 6.289, 0.316, 9.451, 0.316)
-    for (const y of [0.89, 4.04, 8.668]) b.drum(brass, 12.823, y, i * 6.289, 0.432, 0.221, 0.432)
-  }
-}
 function overhead(b, i) {
   // The two rails stand off the wall, carrying pans, slotted spoons and a
   // staggered row of long wooden-handled knives within reach of the worktop.
@@ -488,13 +482,7 @@ function overhead(b, i) {
     }
   }
 }
-function cupboards(b, i, aisle, setback) {
-  if (aisle) {
-    b.round(enamel, 13.27, -3, 0, 1.223, 5.967, 13.974)
-    b.round(tile, 13.11, -0.106, 0, 1.846, 0.22, 14)
-    hangingPans(b)
-    return
-  }
+function cupboards(b, i, backed, setback) {
   const paint = [enamel, 0x1d3632, 0x2e4342, walnut][i % 4]
   // Shallow cabinets leave room for the rolled lip of the waste bin.
   b.block(navy, 11 + setback / 2, -3, 0, 5.823 - setback, 5.8, 14)
@@ -515,8 +503,19 @@ function cupboards(b, i, aisle, setback) {
     b.drum(brass, 7.54 + setback, -1.186, z, 0.109, 1.55, 0.109, PI / 2)
     b.ball(brass, 7.629 + setback, -2.49, z + (j % 2 ? -1 : 1) * 1.093, 0.299, 0.25, 0.25)
   }
-  if (i === 0 || i === 3 || i === 6) brightWindow(b)
-  else {
+  if (backed) {
+    // A shallow Welsh dresser, panelled on both sides for the orbit camera.
+    b.block(0x2f3b35, 13.94, 4.18, 0, 0.338, 8.66, 13.96)
+    for (const s of [-1, 1]) {
+      b.block(walnut, 12.94, 4.56, 6.71 * s, 2.19, 9.11, 0.224)
+      b.block(brass, 11.864, 4.59, 6.71 * s, 0.068, 8.89, 0.08)
+      b.block(oak, 14.142, 4.31, 5.66 * s, 0.152, 7.93, 0.231)
+    }
+    b.block(walnut, 12.77, 9.05, 0, 2.97, 0.33, 14.23)
+    b.block(brass, 11.31, 8.92, 0, 0.142, 0.153, 14.24)
+    b.block(oak, 14.139, 4.31, 0, 0.119, 7.84, 0.156)
+    for (let n = -2; n <= 2; n++) b.block(0x405852, 14.129, 4.03, n * 2.13, 0.072, 0.351, 1.99)
+
     if (i % 2 === 1) hangingPans(b)
     else {
       b.round(oak, 12.991, 3.265, 0, 2.469, 0.305, 12.823)
@@ -569,102 +568,103 @@ function stockDecor(b, i) {
       break
   }
 }
-function roomShell(scene) {
-  const b = scenery(scene, 0)
-  // The pail is sunk into the waste chute. Leave the floor open under it.
-  b.block(navy, 0, -6.154, -60.95, 30, 0.252, 104.1)
-  b.block(navy, 0, -11.45, 3, 30, 0.252, 24)
-  for (const s of [-1, 1]) b.block(navy, s * 12, -6.154, 3, 6, 0.252, 24)
-  b.block(0x211a18, 0, 16.032, -49, 30, 0.392, 128)
-  // Checker floor, painted ceiling beams and the subway-tile backsplash.
-  for (let i = 0; i < 46; i++) {
-    const z = 13 - 2.8 * i
-    for (let j = -5; j < 5; j++)
-      if (z < -10 && (i + j) % 2 === 0) b.block(tile, j * 2.8 + 1.4, -6.013, z, 2.754, 0.03, 2.754)
-    if (i % 5 === 0) b.block(walnut, 0, 15.526, z, 29.98, 0.97, 0.616)
+// Counter sections have individual origins so that a second player looking
+// back across the kitchen can choose a different amount of detail.
+function island(scene, shadows, x, z, y, angle, style, backed = false, setback = 0, detail = 24) {
+  const row = new T.Group()
+  row.position.set(x, y, z)
+  row.rotation.y = angle
+  row.userData.obstacle = { x, z, r: 4.69, y: y + (backed ? 9.2 : 2.9) }
+  const unit = new T.Group()
+  unit.position.x = -11
+  row.add(unit)
+  scene.add(row)
+  const local = []
+  const b = scenery(unit, local, detail)
+  cupboards(b, style, backed, setback)
+  if (y > 0) b.block(0x172522, 11, -6 - y / 2, 0, 5.91, y + 0.24, 13.79)
+  b.finish()
+  for (const [u, h, v, w, d] of local) {
+    const X = x + (u - 11) * cos(angle) + v * sin(angle),
+      Z = z + v * cos(angle) - (u - 11) * sin(angle)
+    shadows.push([X, h + y, Z, w, d])
   }
-  for (const s of [-1, 1]) {
-    b.block(0xc09572, s * 14.342, 6.275, -49, 0.649, 20.982, 128)
-    b.block(enamel, s * 14.064, 12.982, -49, 0.25, 6.218, 128)
-    b.block(walnut, s * 13.93, 9.77, -49, 0.319, 0.336, 128)
-    for (let i = 0; i < 9; i++) {
-      for (let j = 0; j < 58; j++) {
-        const bg = [0xb1ab97, 0xbdb8a4, 0xbab7a3, 0xc6c4b2][(i * 19 + j * 7) % 4]
-        b.block(
-          i === 7 ? turquoise : bg,
-          s * 14.004,
-          0.551 + i * 1.088,
-          14.7 - j * 2.22 + (i % 2) * 1.11,
-          0.123,
-          1.052,
-          2.179
-        )
-      }
-    }
+  // Soft contact under the feet of an island, separate from the small-object
+  // contacts above. Keep the waste chute free of shadows cast at floor height.
+  for (const dz of [-4.39, 0, 4.39]) {
+    const a = x + dz * sin(angle),
+      c = z + dz * cos(angle)
+    if (Math.hypot(a, c) > 13.6) shadows.push([a, -6, c, 4.45, 4.45])
   }
-  // The service window provides a bright destination at the far end of the run.
-  b.block(enamel, 0, 5, -112, 30, 22, 0.661)
-  b.round(walnut, 0, 4.121, -111.531, 20, 10.983, 0.619)
-  b.glow(box, 0xffc777, 0, 4.658, -111.116, 18.531, 8.758, 0.22)
-  b.glow(box, 0xffefc0, 0, 6.543, -110.987, 18.54, 4.68, 0.084)
-  for (let i = -4; i <= 4; i++) b.block(black, i * 2.302, 4.506, -110.891, 0.217, 9.633, 0.195)
-  for (let i = 1; i <= 3; i++) b.block(black, 0, 2.745 * i, -110.867, 18.644, 0.189, 0.22)
-  b.round(oak, 0, -0.12, -109.822, 22, 0.599, 3.789)
-  b.block(walnut, 0, 9.032, -109.439, 21.882, 0.521, 4.157)
-  b.block(brass, 0, 8.946, -107.322, 21.882, 0.115, 0.103)
-  for (let i = -3; i <= 3; i++) {
-    b.drum(black, i * 2.753, 6.733, -108.379, 0.078, 3.132, 0.078)
-    b.taper(copper, i * 2.753, 5.29, -108.379, 1.326, 0.738, 1.326)
-    b.glow(smallBall, 0xfff8c2, i * 2.753, 4.94, -108.379, 0.73, 0.672, 0.73)
-  }
-  for (let i = 0; i < 3; i++)
-    b.drum(
-      [walnut, brass, white][i],
-      0,
-      12.29,
-      -111 + i * 0.154,
-      4.621 - i * 0.371,
-      0.35,
-      4.621 - i * 0.371,
-      PI / 2
-    )
-  for (let i = 0; i < 12; i++)
-    b.round(
-      navy,
-      1.609 * sin((i * PI) / 6),
-      12.29 + 1.609 * cos((i * PI) / 6),
-      -110.43,
-      0.13,
-      0.29,
-      0.055,
-      0,
-      0,
-      (-i * PI) / 6
-    )
-  b.round(navy, 0.35, 12.93, -110.33, 0.15, 1.56, 0.089, 0, 0, -0.53)
-  b.round(red, -0.49, 12.246, -110.21, 1.12, 0.198, 0.096)
-  b.ball(brass, 0, 12.29, -110.158, 0.31, 0.31, 0.15)
+}
+
+function ceilingRail(scene, x, z, angle, i, lamps) {
+  const parent = new T.Group()
+  scene.add(parent)
+  parent.position.set(x, z < -28 ? 2.7 : 0, z)
+  parent.rotation.y = angle
+  parent.userData.overhead = true
+  parent.userData.obstacle = { x: x + 8.3 * cos(angle), z: z - 8.3 * sin(angle), r: 5, y: 11 }
+  const b = scenery(parent, [], 0)
+  overhead(b, i)
+  if (lamps) pendants(b, i)
   b.finish()
 }
 
 export function createKitchen(scene) {
   applyFinishes()
-  roomShell(scene)
   const contacts = []
-  for (let i = 0; i < 9; i++)
-    for (const side of [-1, 1]) {
-      const b = scenery(scene, 7 - 14 * i, side, contacts)
-      cupboards(b, (i + (side === 1 ? 3 : 0)) % 8, i === 7 || (i === 6 && side === -1), i < 2 ? 1.23 : 0)
-      if (i !== 2 && i !== 5) pendants(b, i)
-      if (i !== 1 || side === -1) overhead(b, i + (side === 1 ? 1 : 0))
-      b.finish()
-    }
+  const hall = buildHall(scene, contacts)
+  // The two courts are asymmetric. From the low starting counter the copper
+  // range opens to the left. The patisserie is visible across the tall mill.
+  const west = PI,
+    east = 0,
+    north = PI / 2,
+    south = -PI / 2
+  const rows = [
+    [-11.69, -6.55, 0, west, 1, true, 1.12, 37],
+    [11.79, -6.55, 0, east, 0, false, 1.18, 37],
+    [-14.98, -20.36, 0.22, west, 2, false, 0, 32],
+    [13.91, -20.46, 0, east, 1, false, 0, 32],
+    [-12.24, 8.04, 0, west, 3, false, 1.1],
+    [16.66, 4.63, 0.91, west, 2, true],
+    [-17.44, -43.01, 1.49, west, 3, true],
+    [-5.13, -56.48, 0.53, north, 0, false],
+    [10.53, -55.91, 2.31, north, 1, true],
+    [27.72, -56.28, 2.15, north, 3, false],
+    [43.82, -48.72, 2.58, east, 2, true],
+    [46.58, -33.59, 1.72, east, 1, false],
+    [46.16, -9.52, 0.1, east, 0, true],
+    [45.01, 7.16, 0.45, east, 3, false],
+    [1.95, 15.08, 0.15, south, 1, false],
+  ]
+  for (const row of rows) island(scene, contacts, ...row)
+  for (const args of [
+    [-0.73, -9.21, west, 1, false],
+    [-5.66, -19.9, west, 2, false],
+    [4.28, -20.74, east, 0, false],
+    [6.46, -51.92, north, 5, true],
+    [37.5, -44.55, east, 2, true],
+    [35.66, -8.44, east, 4, false],
+  ])
+    ceilingRail(scene, ...args)
+  for (const [x, z, w, d] of [
+    [0, -16, 7.53, 7.11],
+    [0, -33, 14, 14.3],
+    [15.5, -42, 9.3, 7.3],
+    [30, -41.5, 12.39, 14.1],
+    [32, -25, 9.3, 5.26],
+    [32, -3, 8.64, 15.3],
+    [32, 8, 8.41, 7.19],
+    [17, -9.8, 4.9, 4.9],
+  ])
+    contacts.push([x, -6, z, w, d])
   contactShadows(scene, contacts)
-  const dust = new Float32Array(220 * 3)
+  const dust = new Float32Array(492 * 3)
   for (let i = 0; i < dust.length; i += 3) {
-    dust[i] = sin(i * 27) * 10
-    dust[i + 1] = cos(i * 64) * 5 + 5
-    dust[i + 2] = cos(i * 77) * 59 - 49
+    dust[i] = 16 + sin(i * 27) * 31
+    dust[i + 1] = 5 + cos(i * 64) * 7
+    dust[i + 2] = cos(i * 77) * 35 - 22
   }
   const cloud = new T.BufferGeometry()
   cloud.setAttribute('position', new T.BufferAttribute(dust, 3))
@@ -680,9 +680,9 @@ export function createKitchen(scene) {
     })
   )
   scene.add(motes)
-  return (time) => {
-    motes.position.x = 0.42 * sin(time * 0.49)
-    motes.position.y = 0.54 * sin(time * 0.34)
-    motes.position.z = 0.39 * cos(time * 0.54)
+  return (time, s) => {
+    hall(time)
+    motes.position.set(0.42 * sin(time * 0.49), 0.54 * sin(time * 0.34), 0.39 * cos(time * 0.54))
+    motes.visible = !s || s.players.some((p) => p.y > -5.6)
   }
 }
