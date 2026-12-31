@@ -1,0 +1,35 @@
+name: Publish Platebound demo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test and build both editions
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm run standalone
+          bash scripts/package-demo.sh
+      - name: Publish version from package.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh release create "v$version" --target "$GITHUB_SHA" \
+            --title "胡闹厨房 · 重返餐盘 | Platebound Demo v$version" \
+            --notes-file docs/RELEASE.md release/Platebound-Demo.zip release/Platebound.html

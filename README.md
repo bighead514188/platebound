@@ -6,6 +6,8 @@
 
 ## 开始游戏
 
+[下载同屏单文件版](https://github.com/bighead514188/platebound/releases/latest/download/Platebound.html) · [下载完整版与联机服务器](https://github.com/bighead514188/platebound/releases/latest/download/Platebound-Demo.zip) · [版本说明](https://github.com/bighead514188/platebound/releases/latest)
+
 - **同屏双人** 适合两个人共用一台电脑。首次开局播放约 14 秒实时 3D 动画。空格可以跳过动画。
 - **联机合作** 适合两台电脑。双方打开同一台游戏服务器的网址。房主创建房间，另一人输入显示的六位房间码。两人到齐后直接从垃圾桶底开始。两端都能看到分屏和搭档的当前状态。
 - **操作指南 → 观看通关演示** 会重放一套连续双人按键，包括全部谜题的解法。按 Esc 可暂停或退出。演示不会增加玩家存档进度。

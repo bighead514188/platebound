@@ -1,0 +1,5 @@
+胡闹厨房 · 重返餐盘
+
+同屏试玩请打开 Platebound.html。在「操作指南」里可以观看完整的双人通关演示。
+联机版请使用 Node.js 22.12+ 或 24 运行 node server.js，两人访问同一台服务的地址和端口。
+完整说明见 README.md，谜题攻略见 docs/QA.md。
