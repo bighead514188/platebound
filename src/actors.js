@@ -434,9 +434,10 @@ function breadRig(parent) {
   let bend = 0,
     cut = 0
   return (p, t, gait, run, air) => {
+    const sail = p.flight?.kind === 'sail'
     const fold = p.form === 'fold',
       roll = p.form === 'roll'
-    bend = T.MathUtils.lerp(bend, fold ? 3.25 : roll ? 4.8 : 0, 0.22)
+    bend = T.MathUtils.lerp(bend, sail ? 1.24 : fold ? 3.25 : roll ? 4.8 : 0, 0.22)
     if (abs(bend) < 0.001) bend = 0
     const slice = p.form === 'slice'
     cut = slice ? 1 : T.MathUtils.lerp(cut, p.form === 'cut' ? 1 : 0, 0.3)
@@ -456,7 +457,9 @@ function breadRig(parent) {
     knot.rotation.x = sin(t * 7) * 0.27 - run * 0.44
     parent.scale.y = (p.wet ? 0.88 : 1) * (1 - 0.53 * k)
     parent.position.y = slice ? -0.27 : 0.31 * (1 - parent.scale.y)
-    parent.rotation.x = roll ? 0.104 * sin(gait * 2) + 0.067 * run : 0
+    parent.rotation.z = sail ? 0.19 * sin(t * 5) : 0
+    parent.scale.x = sail ? 1.24 : 1
+    parent.rotation.x = sail ? -1.06 : roll ? 0.104 * sin(gait * 2) + 0.067 * run : 0
     for (const [i, s] of [
       [0, -1],
       [1, 1],
@@ -555,6 +558,9 @@ function strandRig(parent) {
     lastSection = p.section
     const time = t - glintStart
     const pulse = time < 0 ? 0 : 1 - T.MathUtils.smoothstep(time, 0.48, 1.22)
+    const belt = p.mount === 'clutch' || p.flight?.kind === 'lift' || p.mount === 'cage'
+    const joint = p.mount === 'union' || p.mount === 'reins'
+    for (const leg of legs) leg.visible = !(belt || joint)
     const frozen = p.hard === 'frozen'
     const baked = p.hard === 'baked'
     mat.emissive.set(frozen ? 0x12617f : baked ? 0x54280f : 0x3f301c)
@@ -607,6 +613,21 @@ function strandRig(parent) {
           z = reach * distance * (1.65 * f)
           tilt = reach * (PI / 2 + Math.atan2((lift - 0.345) * 2, 1.85) * ((2 * bendAtCrank) / PI - 1))
         }
+      }
+      if (joint) {
+        const end = Math.max(0, Math.abs(f - 0.5) - 1 / 6) * 1.5 * PI
+        const k = p.mount === 'reins' ? p.steer || 0 : 0
+        const lift = 0.46 * (1 - cos(end))
+        x = Math.sign(f - 0.5) * (0.78 * Math.min(1, 3 * Math.abs(f - 0.5)) + 0.22 * sin(end))
+        h = 0.94 - lift + k * x * 0.22
+        z = 0.21 + k * 0.12 * x
+        angle = PI / 2 + Math.sign(f - 0.5) * end - k * 0.21
+      } else if (belt) {
+        const a = f * PI * 1.91 - PI * 0.94
+        x = 0.4 * sin(a)
+        h = 0.76 + 0.4 * cos(a)
+        angle = PI / 2 + a
+        z = 0.235 + 0.06 * f
       }
       if (i === 20 || i === 39) {
         const pivot = i === 20 ? mid : faceBase
@@ -665,7 +686,13 @@ export function createActor(index) {
         ? 0
         : sin(PI * T.MathUtils.clamp((p.actionTime || 0) / 0.4, 0, 1))
     motion.position.y = 0.012 + 0.015 * sin(t * 3.6 + index) + abs(sin(gait)) * 0.066 * run + 0.07 * action
-    motion.rotation.x = run * 0.103 + action * 0.16
+    motion.rotation.x = run * 0.103 + action * (['fork', 'pin'].includes(p.action) ? 0.72 : 0.16)
+    if (p.mount === 'drive') {
+      const a = p.travel || 0
+      motion.rotation.x = -a
+      motion.position.y = 0.61 - 0.49 * cos(a)
+      motion.position.z = 0.49 * sin(a)
+    } else motion.position.z = 0
     motion.rotation.z = sin(gait) * 0.067 * run + sin(t * 2.6 + index) * 0.019
     motion.scale.y = 1 + 0.013 * sin(t * 3.6 + index) - (air ? 0.02 : 0.044 * action)
     shape(p, t, gait, run, air)

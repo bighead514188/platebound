@@ -165,7 +165,7 @@ test(
     // A saved game only stores the furthest checkpoint. Reload this isolated
     // profile and exercise the production Continue dialog, with no state hooks.
     await page.evaluate(() => {
-      localStorage.setItem('plate.best', '1')
+      localStorage.setItem('plate.best4', '1')
       localStorage.setItem('plate.options', JSON.stringify({ quality: 'fast' }))
     })
     await page.reload()

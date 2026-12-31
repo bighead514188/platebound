@@ -437,7 +437,7 @@ function prep(scene) {
   // A swing cutter with a sharpened bevel, brass rivets and a hardwood grip.
   cleaver(k)
   k.finish()
-  b.box(wood, knife.x - 1.68, 0.21, knife.z - 0.35, 0.55, 0.44, 0.7, 0.1)
+  b.box(wood, knife.x - 1.68, 0.21, knife.z - 0.35, 0.44, 0.44, 0.7, 0.1)
   b.drum(gold, knife.x - 1.68, 0.25, knife.z + 0.016, 0.155, 0.079, right)
   b.drum(ink, knife.x, 0.045, knife.z, 1.17, 0.08)
   b.ring(gold, knife.x, 0.122, knife.z, 1.08, 0.043)
@@ -542,14 +542,14 @@ function prep(scene) {
       size * 0.85
     )
   }
-  garnish(b, knife.x - 1.67, knife.z + 1.91, -0.198)
-  garnish(b, knife.x + 1.66, knife.z - 1.98, 2.83)
+  garnish(b, knife.x - 1.34, knife.z + 1.68, -0.198)
+  garnish(b, knife.x + 1.36, knife.z - 1.63, 2.83)
   b.finish()
   contacts(parent, [
     [knife.x, 0.012, knife.z, 4.64, 4.58, 0.81],
     [knife.x - 1.68, 0.01, knife.z - 0.35, 1.9, 1.87, 0.48],
-    [knife.x - 1.67, 0.011, knife.z + 1.91, 1.52, 1.44, 0.79],
-    [knife.x + 1.66, 0.011, knife.z - 1.98, 1.52, 1.44, 0.79],
+    [knife.x - 1.34, 0.011, knife.z + 1.68, 1.52, 1.44, 0.79],
+    [knife.x + 1.36, 0.011, knife.z - 1.63, 1.52, 1.44, 0.79],
   ])
   const foam = spray(liquid, new T.SphereGeometry(1, 7, 5), [0xeafffe, 0xcdfdff], 26, 0.36, (p, t, i, a) => {
     const h = (t * 1.65 + i * 0.251) % 1
@@ -579,7 +579,7 @@ function prep(scene) {
       half.update(crumb, t)
     }
     tension += ((s.flags.latch ? 1 : 0) - tension) * 0.35
-    knob.position.y = 0.309 + 0.141 * tension + 0.044 * sin(PI * tension)
+    knob.position.y = s.flags.drawer ? 0.03 : 0.309 + 0.141 * tension + 0.044 * sin(PI * tension)
     liquid.visible = lift > 0
     liquid.position.y = -0.14 * (1 - lift)
     if (liquid.visible) foam(t)
@@ -693,7 +693,7 @@ function freezer(scene) {
 function sautePans(parent) {
   const grill = surfaces.grill
   const steelwork = batch(parent)
-  const rail = group(parent, grill.x, 0, 0.358)
+  const rail = group(parent, grill.x, 0, 56.358)
   const guard = batch(rail)
   guard.box(ink, 0, 0.145, 0, 11.61, 0.31, 0.176, 0.042)
   for (const y of [0.37, 1.03, 1.78]) {
@@ -703,7 +703,7 @@ function sautePans(parent) {
     guard.drum(Math.abs(j) === 12 ? gold : steel, j * 0.474, 0.964, 0, 0.036, 1.61)
   }
   guard.finish()
-  steelwork.box(ink, grill.x, 0.024, 0.358, 11.96, 0.044, 0.327)
+  steelwork.box(ink, grill.x, 0.024, 56.358, 11.96, 0.044, 0.327)
   let opened = 0
   const flippers = [surfaces.panL, surfaces.panR].map((q, role) => {
     const dish = role ? surfaces.dishR : surfaces.dishL
@@ -798,22 +798,22 @@ function sautePans(parent) {
     steelwork.path(copper, 0.054, [
       [tip.x, 0.191, tip.z],
       [post, 0.075, tip.z + 0.812],
-      [post, 0.063, -1.05],
-      [post, 0.26, -0.11],
-      [post, 0.876, 0.277],
+      [post, 0.063, 54.95],
+      [post, 0.26, 55.89],
+      [post, 0.876, 56.277],
     ])
-    steelwork.box(tint, post, 0.922, 0.35, 0.418, 1.844, 0.496, 0.086)
-    steelwork.drum(gold, post, 1.851, 0.35, 0.226, 0.092)
-    const latch = group(parent, post, 1.338, 0.05)
+    steelwork.box(tint, post, 0.922, 56.35, 0.418, 1.844, 0.496, 0.086)
+    steelwork.drum(gold, post, 1.851, 56.35, 0.226, 0.092)
+    const latch = group(parent, post, 1.338, 56.05)
     const lever = batch(latch)
     lever.box(gold, -side * 0.304, 0, 0, 0.741, 0.154, 0.144, 0.063)
     lever.drum(steel, 0, 0, 0, 0.165, 0.227, right)
     lever.finish()
     const lamp = new T.MeshBasicMaterial({ toneMapped: false })
     const glass = batch(parent, lamp)
-    glass.egg(0xffffff, post, 1.935, 0.35, 0.149)
+    glass.egg(0xffffff, post, 1.935, 56.35, 0.149)
     for (let i = 1; i <= 4; ++i) {
-      glass.egg(0xffffff, post, 0.087, tip.z + ((0.12 - tip.z) * i) / 5, 0.077, 0.046, 0.121)
+      glass.egg(0xffffff, post, 0.087, tip.z + ((56.12 - tip.z) * i) / 5, 0.077, 0.046, 0.121)
     }
     glass.finish()
     mesh(pan, new T.TorusGeometry(1.739, 0.032, 7, 54), lamp, 0, 0.182, 0).rotation.x = right
@@ -1178,7 +1178,7 @@ function table(parent) {
   return (s, t) => {
     guest.update(t, 'serve')
     guest.body.rotation.x += 0.146
-    if (s.won || s.cp === 7) {
+    if (s.won || s.cp === 10) {
       guest.arms[1].rotation.z = 1.93 + 0.28 * sin(t * 8)
       guest.arms[1].rotation.x = -0.81
     }

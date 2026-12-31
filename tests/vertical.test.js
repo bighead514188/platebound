@@ -2,39 +2,128 @@
 // In particular, no test lifts a player onto a platform by mutating their pose.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { binClimb, binRadius, surfaces } from '../src/level.js'
+import { contains } from '../src/contacts.js'
+import { binObstacles, binRadius, surfaces } from '../src/level.js'
 import { BREAD as B, NOODLE as N, Driver } from './driver.js'
-import { chill, climbToCounter, climbToTray, leap, openBin, route, unlockLadder } from './route.js'
+import {
+  chill,
+  kitchenZ,
+  climbToCounter,
+  climbToTins,
+  climbToTray,
+  leap,
+  openBin,
+  route,
+  unlockLadder,
+  wind,
+} from './route.js'
 
 test('both heroes land on every bin step in order and then on the counter', () => {
   const d = new Driver()
   route[0](d)
-  const expected = [...binClimb.slice(1), surfaces.chop]
-  for (const landings of d.landings) {
+  for (const [i, landings] of d.landings.entries()) {
+    const suffix = i ? 'R' : ''
+    const ids = [
+      'lid' + suffix,
+      'tin' + suffix,
+      'carton',
+      'tray',
+      'tray',
+      'foldout' + suffix,
+      'wrap' + suffix,
+      'crate' + suffix,
+      'chop',
+    ]
     assert.deepEqual(
-      landings.map((p) => p.y),
-      expected.map((q) => q.y)
+      landings.map((p) => p.floor),
+      ids
     )
-    for (const [i, p] of landings.entries()) {
-      const q = expected[i]
+    for (const [index, p] of landings.entries()) {
+      const q = surfaces[ids[index]]
+      assert.equal(p.y, q.y)
       assert.ok(Math.abs(p.x - q.x) <= q.w / 2 + 0.2, 'Missed side of ' + q.id)
       assert.ok(Math.abs(p.z - q.z) <= q.d / 2 + 0.2, 'Missed edge of ' + q.id)
     }
   }
+  assert.ok(d.game.flags.open && d.game.flags.wound && d.game.flags.ladder)
   assert.equal(d.game.cp, 1)
 })
 
-test('the upper ladder cannot be opened from below the tray or without a rolled partner', () => {
+function reachTray() {
   const d = new Driver()
   openBin(d)
+  climbToTins(d)
+  wind(d)
+  climbToTray(d)
+  return d
+}
+
+test('the fork slips without the folded wedge and an interrupted pry loses progress', () => {
+  const d = new Driver()
+  d.together('slot', 'fork')
+  d.tap(N)
+  d.hold(90)
+  assert.equal(d.game.flags.pry, 0)
   d.tap(B, 'skill')
-  d.move(B, 'socket')
-  d.use(N, 'pin')
+  d.until((s) => s.flags.pry > 0.45)
+  d.tap(N, 'jump')
+  d.until((s) => s.players[N].ground)
+  assert.ok(!d.game.flags.fork && !d.game.flags.open)
+  assert.equal(d.game.flags.pry, 0)
+  d.tap(N)
+  d.until((s) => s.flags.open)
+})
+
+test('the ratchet needs forward rolling and the rigid pin to hold a partial stroke', () => {
+  const d = new Driver()
+  openBin(d)
+  climbToTins(d)
+  d.together('drumStart', 'pin')
+  d.tap(N)
+  d.move(B, 'drumEnd')
+  assert.equal(d.game.flags.wind, 0, 'Flat bread must not turn the drum')
+  d.hold(30)
+  d.tap(B, 'skill')
+  const residual = d.game.flags.wind
+  d.move(B, 'drumStart')
+  d.hold(12)
+  assert.equal(d.game.flags.wind, residual, 'Rolling backwards must not drive the lift')
+  d.move(B, { x: -4.96, z: -2.75 })
+  assert.ok(d.game.flags.wind > 0 && d.game.flags.wind < 1)
+  d.tap(N, 'jump')
+  d.until((s) => s.players[N].ground)
+  assert.ok(!d.game.flags.pin && !d.game.flags.wound)
+  assert.equal(d.game.flags.wind, 0)
+  d.move(B, 'drumStart')
+  d.tap(N)
+  d.move(B, { x: -4.96, z: -2.75 })
+  d.hold(12)
+  const first = d.game.flags.wind
+  d.move(B, 'drumStart')
+  assert.ok(d.game.flags.wind >= first && d.game.flags.wind < 1)
+  d.move(B, { x: -4.96, z: -2.75 })
+  d.until((s) => s.flags.wound)
+  assert.equal(d.game.flags.wind, 1)
+})
+
+test('springs ignore input from below and unsynchronised jumps, then catch a joint landing', () => {
+  const d = new Driver()
+  openBin(d)
+  d.together('socket', 'socketR')
+  d.pair({ jump: true }, { jump: true })
+  d.hold(90)
   assert.ok(!d.game.flags.ladder && !d.game.flags.socket)
-  d.tap(B, 'skill')
-  d.tap(B, 'skill')
-  for (const role of [B, N]) climbToTray(d, role)
-  d.use(N, 'pin')
+  climbToTins(d)
+  wind(d)
+  climbToTray(d)
+  d.hold(90)
+  assert.ok(!d.game.flags.ladder && !d.game.flags.socket)
+  d.tap(B, 'jump')
+  d.until((s) => s.flags.springL > 0)
+  d.until((s) => !s.flags.springL)
+  d.tap(N, 'jump')
+  d.until((s) => s.flags.springR > 0)
+  d.until((s) => !s.flags.springR)
   assert.ok(!d.game.flags.ladder && !d.game.flags.socket)
   unlockLadder(d)
   climbToCounter(d, N)
@@ -51,7 +140,16 @@ test('hugging the bin wall cannot lead around the locked steps', () => {
       d.frame(input, input)
       for (const p of d.game.players) {
         assert.ok(Math.hypot(p.x, p.z) <= binRadius + 0.01, d.context())
-        if (p.ground) assert.equal(p.y, surfaces.bin.y)
+        if (!p.ground) continue
+        assert.equal(p.floor, 'bin', d.context())
+        // The shut lids and compressed carton are low enough to stand on.
+        // Only accept their real footprint and current, locked height.
+        if (p.y !== surfaces.bin.y) {
+          const support = binObstacles.find(
+            (q) => q.floor === 'bin' && !d.game.flags[q.unless] && q.top === p.y && contains(q, p.x, p.z, 0.08)
+          )
+          assert.ok(support && p.y < surfaces.lid.y, d.context())
+        }
       }
     }
     assert.equal(d.game.cp, 0)
@@ -61,7 +159,7 @@ test('hugging the bin wall cannot lead around the locked steps', () => {
 test('a jump pressed a couple of frames after stepping off the lid can reach the tin', () => {
   const d = new Driver()
   openBin(d)
-  d.move(B, { x: -3.6, z: 3.1 })
+  d.move(B, { x: -4.6, z: 3.9 })
   leap(d, B, 'lid')
   d.hold(20)
   for (let i = 0; i < 40 && d.game.players[B].ground; ++i) d.single(B, { z: -1 })
@@ -77,7 +175,7 @@ test('a jump pressed a couple of frames after stepping off the lid can reach the
 test('a jump queued immediately before landing is consumed once, with no mid-air boost', () => {
   const d = new Driver()
   openBin(d)
-  d.move(B, { x: -3.6, z: 3.1 })
+  d.move(B, { x: -4.6, z: 3.9 })
   d.single(B, { z: -1, jump: true })
   d.hold(31, { z: -1 })
   const p = d.game.players[B]
@@ -112,7 +210,7 @@ test('drawer and frozen stepping stones carry both heroes through the elevation 
     ['lowBoard', 'simmer', 'pull'],
   ]
   for (const [role, path] of d.landings.entries()) {
-    const floors = [...paths[role], 'drawer', 'cooler', 'ice1', 'ice2', 'grill']
+    const floors = [...paths[role], 'drawer', 'cooler', 'ice1', 'ice2', 'cistern']
     assert.deepEqual(
       path.map((p) => [p.floor, p.y]),
       floors.map((id) => [id, surfaces[id].y])
@@ -138,25 +236,75 @@ test('a wet slice and its partner take different pressure bridges around the boi
 })
 
 test('standing at the base of the serving plate cannot trigger a win', () => {
-  const d = new Driver(7)
+  const d = new Driver(10)
   d.hold(100, { z: 1 }, { z: 1 })
   assert.equal(d.game.won, false)
   assert.ok(d.game.players.every((p) => p.y === surfaces.service.y))
-  route[7](d)
+  route[10](d)
   assert.ok(d.game.won)
   assert.ok(d.game.players.every((p) => p.y === surfaces.plates.y))
 })
 
-test('falling beyond the tray restores only that character to the midpoint', () => {
+test('a wrong-side landing cannot trap either player on the other tin', () => {
+  for (const role of [B, N]) {
+    const d = new Driver()
+    const side = role ? -1 : 1
+    const suffix = role ? '' : 'R'
+    openBin(d)
+    d.move(role, { x: side * 4.6, z: 4.08 })
+    leap(d, role, 'lid' + suffix)
+    d.move(role, { x: side * 4.9, z: 0.4 })
+    leap(d, role, 'tin' + suffix)
+    assert.ok(!d.game.players[role].binCan, 'Do not set a checkpoint at the wrong station')
+    for (let i = 0; i < 29; i++) d.single(role, { x: -side })
+    d.until((s) => s.players[role].floor === 'bin')
+    d.move(role, { x: side * 2.53, z: 3.95 })
+    climbToTins(d)
+    assert.equal(d.game.players[B].binCan, 'tin')
+    assert.equal(d.game.players[N].binCan, 'tinR')
+    wind(d)
+    assert.equal(d.game.flags.wind, 1)
+  }
+})
+
+test('an early fall returns only the slipping player to their own tin', () => {
   const d = new Driver()
   openBin(d)
-  climbToTray(d, B)
-  d.hold(24, { z: 1 })
+  climbToTins(d)
+  d.tap(N)
+  d.hold(27, { x: 1 })
+  d.until((s) => s.sound === 'fall')
+  assert.equal(d.game.players[B].floor, 'tin')
+  assert.equal(d.game.players[N].floor, 'tinR')
+  assert.ok(d.game.flags.pin && !d.game.flags.wound)
+  wind(d)
+  assert.ok(d.game.flags.wound)
+})
+
+test('one character reaching the plate starts no dinner timer', () => {
+  const d = new Driver(10)
+  d.move(B, { x: 30.7, z: kitchenZ(1.25) })
+  leap(d, B, 'plates', 30.7, kitchenZ(4.4))
+  d.move(B, 'plateL')
+  d.hold(90)
+  assert.equal(d.game.served, 0)
+  assert.ok(!d.game.won)
+  d.move(N, { x: 33.3, z: kitchenZ(1.25) })
+  leap(d, N, 'plates', 33.3, kitchenZ(4.4))
+  d.move(N, 'plateR')
+  d.until((s) => s.won)
+})
+
+test('falling beyond the tray restores only that character to their own spring', () => {
+  const d = reachTray()
+  const partner = d.game.players[N]
+  d.hold(30, { z: 1 })
+  const partnerZ = partner.z
   d.until((s) => s.sound === 'fall')
   assert.equal(d.game.players[B].floor, 'tray')
-  assert.equal(d.game.players[N].floor, 'bin')
+  assert.ok(d.game.players[B].x < 0 && partner.x > 0)
+  assert.ok(Math.abs(partner.z - partnerZ) < 0.01)
   assert.ok(!d.game.flags.ladder)
-  climbToTray(d, N)
   unlockLadder(d)
   assert.ok(d.game.flags.ladder)
 })
@@ -186,7 +334,7 @@ test('neither branch can span the raised pressure bridges before the partner ena
     d.move(B, { x: -7, z: -25.5 })
     // Approach the north lip just outside the pan. Neither approach supplies
     // a pressure charge long enough to lift the crossing.
-    d.move(B, { x: -8.75, z: -31.5 })
+    d.move(B, { x: -8.72, z: -31.5 })
     d.move(N, { x: 7, z: -25.8 })
     leap(d, N, 'stove', 7, -28.7)
     d.move(N, { x: 7, z: -31.4 })

@@ -1,6 +1,9 @@
 // Deterministic simulation shared between offline split-screen and the room server.
 // Only JSON-safe values enter the state, so a snapshot never depends on a renderer.
-import { platforms, binRadius, surfaces, checkpoints, spots, boiler, sweeps, handles } from './level.js'
+import { contains, moveBody, separate } from './contacts.js'
+import { binFlags, binRespawn, binFloor, binDone, playBin } from './bin-play.js'
+import { annexFlags, annexSpawn, makeCart, playAnnex } from './annex.js'
+import { platforms, surfaces, checkpoints, spots, sweeps, handles } from './level.js'
 
 const { abs, min, max, hypot, PI, sin } = Math
 const clamp = (x, lo, hi) => min(hi, max(lo, x))
@@ -33,12 +36,13 @@ function spawn(s, role) {
   const overBridge = role === 1 && s.cp === 1 && s.flags.drain
   const p = s.players[role],
     c = checkpoints[overBridge ? 2 : s.cp]
-  if (s.cp === 0 && p.mid) {
-    const tray = surfaces.tray
-    stand(p, tray.x + shift(role) * 0.72, tray.y, tray.z)
+  const local = s.cp === 0 ? binRespawn(s, role) : annexSpawn(s, role)
+  p.mount = ''
+  if (local) {
+    stand(p, local.x, local.y, local.z)
   } else if (s.cp === 3 && p.hard === 'baked') {
     stand(p, 20, surfaces.kiln.y, role ? spots.ovenR.z : spots.ovenL.z)
-  } else if (c.yaw === PI / 2) {
+  } else if (abs(c.yaw) === PI / 2) {
     stand(p, c.x, c.y, c.z + shift(role))
   } else {
     stand(p, c.x + shift(role), c.y, c.z)
@@ -49,11 +53,8 @@ function spawn(s, role) {
 
 function completed(cp) {
   return {
-    slot: cp > 0,
-    fork: cp > 0,
-    open: cp > 0,
-    socket: cp > 0,
-    ladder: cp > 0,
+    ...binFlags(cp > 0),
+    ...annexFlags(cp),
     water: cp > 1,
     launched: cp > 1,
     drain: cp > 1,
@@ -68,9 +69,9 @@ function completed(cp) {
     chillL: cp > 5,
     chillR: cp > 5,
     ice: cp > 5,
-    flipL: cp > 6,
-    flipR: cp > 6,
-    pass: cp > 6,
+    flipL: cp > 9,
+    flipR: cp > 9,
+    pass: cp > 9,
   }
 }
 
@@ -81,8 +82,10 @@ export function createGame(cp = 0) {
     time: 0,
     cp,
     flags: completed(cp),
+    cart: makeCart(cp),
     chefs: [0, 0],
     pressure: cp > 2 ? 1 : 0,
+    bellows: [0, 0],
     feed: cp > 3 ? [1, 1] : [0, 0],
     chill: cp > 5 ? 1 : 0,
     oven: true,
@@ -97,9 +100,9 @@ export function createGame(cp = 0) {
     const p = {
       mid: cp > 0,
       wet: bread && cp === 2,
-      hard: cp > 5 ? 'frozen' : cp === 4 || (cp === 5 && bread) ? 'baked' : '',
+      hard: cp === 6 || cp >= 9 ? 'frozen' : cp === 4 || (cp === 5 && bread) ? 'baked' : '',
       form: bread && cp === 5 ? 'cut' : 'normal',
-      soft: bread ? 0 : [0, 0, 7, 2, 0, 1, 0, 0][cp],
+      soft: bread ? 0 : [0, 0, 7, 2, 0, 1, 0, 5, 5, 0, 0][cp],
       section: 1,
       action: '',
       actionTime: 0,
@@ -154,113 +157,11 @@ function fall(s, role, why) {
   cue(s, why, p)
 }
 
-function contains(q, x, z, margin = 0) {
-  if (q.radius) return hypot(x - q.x, z - q.z) <= q.radius + margin
-  return abs(x - q.x) <= q.w / 2 + margin && abs(z - q.z) <= q.d / 2 + margin
-}
-
-// Keep feet out of the riser until they clear it. Resolve only the entering
-// axis so that a player can slide along an edge and line up for a jump.
-function ledges(s, p, oldX, oldY, oldZ) {
-  for (const q of platforms) {
-    if (q.flag && !s.flags[q.flag]) continue
-    if (q.y <= max(oldY, p.y) || (q.inBin && q.y > oldY + 1.75)) continue
-    if (!contains(q, p.x, p.z, 0.16) || contains(q, oldX, oldZ, 0.159)) continue
-    if (q.radius) {
-      const factor = (q.radius + 0.16) / max(0.001, hypot(p.x - q.x, p.z - q.z))
-      p.x = q.x + factor * (p.x - q.x)
-      p.z = q.z + factor * (p.z - q.z)
-    } else if (abs(oldZ - q.z) >= q.d / 2 + 0.159) {
-      p.z = q.z + Math.sign(oldZ - q.z) * (q.d / 2 + 0.16)
-    } else {
-      p.x = q.x + Math.sign(oldX - q.x) * (q.w / 2 + 0.16)
-    }
-  }
-}
-
-function move(s, role, i, dt) {
-  const p = s.players[role]
-  const ax = clamp(Number(i.x) || 0, -1, 1),
-    az = clamp(Number(i.z) || 0, -1, 1)
-  const len = hypot(ax, az),
-    norm = max(1, len)
-  const speed = p.wet ? 4 : p.form === 'roll' ? 6.25 : 5.5
-  const response = p.ground ? (p.hard === 'frozen' && s.cp === 5 ? 9 : 17) : 9
-  const blend = min(1, dt * response)
-  p.vx = mix(p.vx, (ax * speed) / norm, blend)
-  p.vz = mix(p.vz, (az * speed) / norm, blend)
-  if (len > 0.01) {
-    const angle = Math.atan2(ax, az) - p.yaw
-    p.yaw += Math.atan2(sin(angle), Math.cos(angle)) * min(1, dt * 18)
-  }
-  const wasGrounded = p.ground
-  p.buffer = max(0, p.buffer - dt)
-  p.coyote = wasGrounded ? 0.1 : max(0, p.coyote - dt)
-  if (p.buffer > 0 && p.coyote > 0) {
-    p.vy = p.wet ? 7.5 : 8.7
-    p.buffer = p.coyote = 0
-    p.jumped = true
-    cue(s, 'jump', p)
-  }
-  const oldX = p.x,
-    oldY = p.y,
-    oldZ = p.z
-  p.x += p.vx * dt
-  p.z += p.vz * dt
-  p.y += p.vy * dt - 11 * dt * dt
-  p.vy -= 22 * dt
-  if (s.cp === 0 && p.y < 0 && p.z > -8) {
-    const radius = hypot(p.x, p.z)
-    if (radius > binRadius - 0.4) {
-      const ratio = (binRadius - 0.4) / radius
-      p.x *= ratio
-      p.z *= ratio
-    }
-    p.z = max(p.z, -7.84)
-  }
-  ledges(s, p, oldX, oldY, oldZ)
-  machineryCollision(s, p, role)
-  p.ground = false
-  p.floor = ''
-  if (p.vy <= 0) {
-    // One-way landing surfaces, with a small allowance at toes and heels.
-    let top = -Infinity
-    for (const q of platforms) {
-      if (q.flag && !s.flags[q.flag]) continue
-      if (oldY < q.y - 1e-5 || p.y > q.y || q.y <= top) continue
-      if (!contains(q, p.x, p.z, 0.08)) continue
-      top = q.y
-      p.floor = q.id
-    }
-    if (Number.isFinite(top)) {
-      p.y = top
-      p.vy = 0
-      p.ground = true
-      if (p.floor === 'tray') p.mid = true
-    }
-  }
-  if (s.cp >= 5 && sweeps.some((z, k) => abs(z - p.z) < 0.75 && abs(p.x - s.chefs[k]) < 1.6 && p.y < 1.06)) {
-    fall(s, role, 'caught')
-  } else if (p.y < (s.cp === 0 ? (p.mid ? -6.42 : -12) : -2.5)) {
-    fall(s, role, 'fall')
-  }
-}
-
-// Contacts follow the actual equipment. Falling off the outside edges of
-// the counters is allowed, and the open branches can be explored in either
-// direction. Only the two steel shutters and the boiler block a path.
+// Scripted boundaries for the two shutters and the heated oven lanes.
 function machineryCollision(s, p, role) {
-  if (s.cp >= 5 && !s.flags.pass && p.z > -0.31) {
-    p.z = -0.31
+  if (s.cp >= 9 && !s.flags.pass && p.z > 55.69) {
+    p.z = 55.69
     p.vz = min(0, p.vz)
-  }
-  const dx = p.x - boiler.x,
-    dz = p.z - boiler.z
-  const distance = hypot(dx, dz)
-  if (distance < boiler.radius + 0.2) {
-    const push = (boiler.radius + 0.2) / max(distance, 0.001)
-    p.x = boiler.x + dx * push
-    p.z = boiler.z + dz * push
   }
   if (p.z > -36.8 || p.z < -47.2) return
   if (!s.flags.dry && p.x >= 8.82) {
@@ -285,7 +186,8 @@ function heat(s, p, role) {
   const lane = role ? spots.ovenR : spots.ovenL
   if (!s.oven || s.feed[1 - role] <= 0 || abs(p.z - lane.z) > lane.r) {
     if (p.x > 14.15) {
-      stand(p, 12.4, surfaces.kiln.y, lane.z)
+      stand(p, 10.84, surfaces.kiln.y, lane.z)
+      p.floor = 'kiln'
       cue(s, 'hot', p)
     } else {
       p.x = 13.95
@@ -318,7 +220,13 @@ function flight(s, p, dt) {
   p.vy = (a.y - a.fromY + 4 * a.height * (1 - 2 * u)) / a.duration
   if (u < 1) return
   stand(p, a.x, a.y, a.z)
-  if (a.kind === 'flip') {
+  if (a.landing) {
+    if (a.kind === 'sail') {
+      s.flags.aloft = true
+      s.flags.turning = false
+      p.form = 'normal'
+    }
+    if (a.kind === 'lift') s.flags.raised = true
     p.floor = a.landing
     cue(s, 'slot', p)
     return
@@ -333,33 +241,6 @@ function flight(s, p, dt) {
   }
 }
 
-function bin(s, acts) {
-  const [b, n] = s.players,
-    f = s.flags
-  if (acts[0] && !f.slot && near(b, 'slot') && b.form === 'fold') {
-    f.slot = true
-    cue(s, 'slot', b)
-  } else if (acts[0] && !f.slot && near(b, 'slot')) cue(s, 'rattle', b)
-  if (acts[1] && !f.fork && near(n, 'fork') && !n.soft) {
-    f.fork = true
-    cue(s, 'fork', n)
-  }
-  if (!f.open && f.fork && f.slot) {
-    f.open = true
-    cue(s, 'open')
-  }
-  if (f.open && !f.ladder) {
-    const pressed = near(b, 'socket') && b.form === 'roll'
-    if (!f.socket && pressed) cue(s, 'slot', b)
-    f.socket = pressed
-    if (acts[0] && !pressed && near(b, 'socket')) cue(s, 'rattle', b)
-    if (acts[1] && !pressed && near(n, 'pin')) cue(s, 'rattle', n)
-    if (pressed && near(n, 'pin') && !n.soft && acts[1]) {
-      f.ladder = true
-      cue(s, 'open', n)
-    }
-  }
-}
 function seesaw(s, acts) {
   const [b, n] = s.players,
     f = s.flags
@@ -442,8 +323,12 @@ function oven(s, dt) {
   // player crosses, the exhaust on that side takes over driving the fan.
   for (const [role, p] of s.players.entries()) {
     const active = p.hard === 'baked' || near(p, role ? 'feedR' : 'feedL')
-    if (active && !s.feed[role]) cue(s, 'slot')
-    s.feed[role] = active ? 1 : max(0, s.feed[role] - dt / 4)
+    // A complete stroke seats the valve. Crossing a pad at a run or
+    // landing on it for an instant during a jump will not charge the lane.
+    s.bellows[role] = active ? min(1, s.bellows[role] + dt / 0.26) : 0
+    const charged = s.bellows[role] >= 1 || p.hard === 'baked'
+    if (charged && !s.feed[role]) cue(s, 'slot')
+    s.feed[role] = charged ? 1 : max(0, s.feed[role] - dt / 4)
   }
   s.flags.baked = s.players.every((p) => p.hard === 'baked')
 }
@@ -542,6 +427,7 @@ export function step(s, inputs = [], dt = 1 / 60) {
   s.time += dt
   clocks(s)
   const acts = []
+  const prior = s.players.map(({ x, z }) => ({ x, z }))
   for (const [role, p] of s.players.entries()) {
     const i = inputs[role] || {}
     p.actionTime = max(0, p.actionTime - dt)
@@ -557,6 +443,13 @@ export function step(s, inputs = [], dt = 1 / 60) {
       flight(s, p, dt)
       continue
     }
+    if (p.mount) {
+      if (s.flags.riding || !(pressed & (1 | 2))) continue
+      p.mount = ''
+      p.buffer = 0
+      cue(s, 'slot', p)
+      continue
+    }
     if (p.brace) {
       if (!(pressed & 1)) continue
       p.brace = false
@@ -565,17 +458,19 @@ export function step(s, inputs = [], dt = 1 / 60) {
     acts[role] = !!(pressed & 2)
     if (role && s.cp === 1 && s.flags.launched && !s.flags.drain) continue
     if (pressed & 1) p.buffer = 0.14
-    move(s, role, i, dt)
+    moveBody(s, role, i, dt, { cue, fall, machineryCollision, onFloor: binFloor })
   }
   const f = s.flags
-  if (s.cp === 0) bin(s, acts)
+  separate(s, prior)
+  if (s.cp === 0) playBin(s, acts, dt, { cue, near, stand, arc, inputs })
   if (s.cp === 1) seesaw(s, acts)
   if (s.cp === 2) rollers(s, acts, dt)
   if (s.cp === 3) oven(s, dt)
   if (s.cp === 4) slice(s, acts)
   if (s.cp === 5) freeze(s, dt)
-  if (s.cp === 6) skillets(s, acts)
-  if (s.cp === 7) {
+  if (s.cp >= 6 && s.cp <= 8) playAnnex(s, acts, dt, { cue, near, stand, arc, inputs })
+  if (s.cp === 9) skillets(s, acts)
+  if (s.cp === 10) {
     s.served = near(s.players[0], 'plateL') && near(s.players[1], 'plateR') ? s.served + dt : 0
     if (s.served >= 0.5) {
       s.won = true
@@ -583,7 +478,9 @@ export function step(s, inputs = [], dt = 1 / 60) {
     }
   }
   for (const p of s.players) if (p.ground) p.jumped = false
-  const unlocked = [f.ladder, f.drain, f.dry, f.baked, f.drawer, f.ice, f.pass][s.cp]
+  const unlocked = [binDone(s), f.drain, f.dry, f.baked, f.drawer, f.ice, f.flood, f.docked, f.gale, f.pass][
+    s.cp
+  ]
   if (unlocked && s.players.every((p) => beyond(s, p))) {
     s.cp++
     for (const p of s.players) {

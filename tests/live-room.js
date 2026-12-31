@@ -2,7 +2,7 @@
 // snapshots, including the network server's normal timing and input sampling.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkpoints, spots } from '../src/level.js'
+import { checkpoints } from '../src/level.js'
 import { Driver } from './driver.js'
 import { route } from './route.js'
 import { connect, runServer } from './ws-client.js'
@@ -11,21 +11,13 @@ import { connect, runServer } from './ws-client.js'
 // network run never copies the simulation state, clock, or per-frame log.
 class Plan extends Driver {
   commands = []
-  move(...args) {
-    this.commands.push(['move', args])
-    super.move(...args)
-  }
-  tap(...args) {
-    this.commands.push(['tap', args])
-    super.tap(...args)
-  }
-  until(...args) {
-    this.commands.push(['until', args])
-    super.until(...args)
+  follow(...args) {
+    this.commands.push(args)
+    super.follow(...args)
   }
 }
 
-test('two WebSocket clients reach the plate with identical snapshots', { timeout: 200000 }, async (t) => {
+test('two WebSocket clients reach the plate with identical snapshots', { timeout: 360000 }, async (t) => {
   const plan = new Plan()
   const url = await runServer(t)
   const host = await connect(t, url)
@@ -49,44 +41,21 @@ test('two WebSocket clients reach the plate with identical snapshots', { timeout
   }
   await tick()
   const key = (role, input) => peers[role].send('input', { input })
-  const controls = {
-    async tap(role, action = 'act') {
-      key(role, { [action]: true })
+  async function execute(controls, limit, reason) {
+    for (let frame = 0; frame <= limit + 60; frame += 3) {
+      const pair = controls(state, frame, 3)
+      if (!pair) return
+      key(0, pair[0] || {})
+      key(1, pair[1] || {})
       await tick()
-      key(role, {})
-      await tick()
-    },
-    async until(test, frames = 360) {
-      const end = state.time + frames / 60 + 1
-      while (!test(state)) {
-        assert.ok(state.time < end, 'Timed out waiting for ' + test)
-        await tick()
-      }
-    },
-    async move(role, dest, { jump = false } = {}) {
-      const target = typeof dest === 'string' ? spots[dest] : dest
-      const end = state.time + 6
-      // At 20 snapshots/s a character advances up to .313 units per update.
-      const axis = (delta) => (Math.abs(delta) > 0.23 ? Math.sign(delta) : 0)
-      while (!state.won) {
-        const p = state.players[role]
-        const x = axis(target.x - p.x),
-          z = axis(target.z - p.z)
-        if (!x && !z) {
-          key(role, {})
-          return
-        }
-        assert.ok(state.time < end, 'Unreachable ' + JSON.stringify(target) + ' from ' + JSON.stringify(p))
-        key(role, { x, z, jump })
-        jump = false
-        await tick()
-      }
-    },
+    }
+    assert.fail(`${reason} at CP${state.cp}, ${state.time}s. ${JSON.stringify(state.players)}`)
   }
+
   for (const [index, play] of route.entries()) {
     assert.equal(state.cp, index)
     play(plan)
-    for (const [name, args] of plan.commands) await controls[name](...args)
+    for (const command of plan.commands) await execute(...command)
     plan.commands.length = 0
   }
   assert.deepEqual(

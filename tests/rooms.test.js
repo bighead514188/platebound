@@ -27,7 +27,7 @@ test(
     const x1 = start.players[1].x
     extra.send('join', { code })
     assert.ok((await extra.next('error')).message)
-    host.send('rewind', { cp: 7 })
+    host.send('rewind', { cp: 10 })
     assert.ok((await host.next('error')).message)
 
     // A quick press/release may be delivered in the same 60 Hz server tick.

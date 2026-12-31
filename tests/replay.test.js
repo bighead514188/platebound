@@ -23,3 +23,21 @@ test('the recorded duet matches the current route, reaches all saves and serves 
   assert.deepEqual(s, reference.game)
   assert.equal(s.won, true)
 })
+
+test('the route stays playable at the room snapshot rate with concurrent controls', () => {
+  const d = new Driver(0, 3)
+  for (const [cp, play] of route.entries()) {
+    const first = d.log.length
+    play(d)
+    const simultaneous = d.log
+      .slice(first)
+      .filter((pair) => pair.every((key) => key.x || key.z || key.act || key.jump || key.skill))
+    assert.ok(simultaneous.length >= 12, 'No shared input window in CP' + cp)
+  }
+  assert.deepEqual(
+    d.visited,
+    checkpoints.map((_, i) => i)
+  )
+  assert.deepEqual(d.failures, [])
+  assert.ok(d.game.won)
+})

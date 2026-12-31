@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 // The tutorial may explain controls. The puzzle solution must stay off the HUD.
 export function assertNoPuzzleAnswers(text) {
   assert.doesNotMatch(text, /[↶◀▶]|卡扣|撬动叉子|解开左扣|等搭档|撬开右扣|跳上台阶|卡槽|插销/)
+  assert.doesNotMatch(
+    text,
+    /弹簧楔槽|止逆齿|同步起跳|同时落地|压水辊|双弯接头|只煮两端|先左后右|配重筐|踩住开关/
+  )
   assert.doesNotMatch(text, /阀门|水碗|锅铲|配重|摇柄|风箱|安全锁|抽屉|冷气口|只留中段|只煮前端/)
 }
 

@@ -627,7 +627,7 @@ export function createKitchen(scene) {
     [-14.98, -20.36, 0.22, west, 2, false, 0, 32],
     [13.91, -20.46, 0, east, 1, false, 0, 32],
     [-12.24, 8.04, 0, west, 3, false, 1.1],
-    [16.66, 4.63, 0.91, west, 2, true],
+    [1.17, 54.82, 2.24, west, 2, true],
     [-17.44, -43.01, 1.49, west, 3, true],
     [-5.13, -56.48, 0.53, north, 0, false],
     [10.53, -55.91, 2.31, north, 1, true],
@@ -636,7 +636,14 @@ export function createKitchen(scene) {
     [46.58, -33.59, 1.72, east, 1, false],
     [46.16, -9.52, 0.1, east, 0, true],
     [45.01, 7.16, 0.45, east, 3, false],
-    [1.95, 15.08, 0.15, south, 1, false],
+    [-6.6, 21, 2.86, west, 1, true],
+    [-6.6, 36.2, 3.92, west, 0, false],
+    [13, 46.8, 1, south, 3, true],
+    [16.7, 63.3, 1, west, 0, true],
+    [27, 24.75, 1.5, north, 2, false],
+    [46.3, 23.45, 1.04, east, 2, true],
+    [46.8, 55.56, 0.41, east, 1, true],
+    [46.8, 69.46, 0.41, east, 0, false],
   ]
   for (const row of rows) island(scene, contacts, ...row)
   for (const args of [
@@ -646,6 +653,9 @@ export function createKitchen(scene) {
     [6.46, -51.92, north, 5, true],
     [37.5, -44.55, east, 2, true],
     [35.66, -8.44, east, 4, false],
+    [37.1, 18.2, east, 0, true],
+    [-11.72, 34, west, 4, false],
+    [36.5, 52, east, 0, true],
   ])
     ceilingRail(scene, ...args)
   for (const [x, z, w, d] of [
@@ -655,16 +665,21 @@ export function createKitchen(scene) {
     [30, -41.5, 12.39, 14.1],
     [32, -25, 9.3, 5.26],
     [32, -3, 8.64, 15.3],
-    [32, 8, 8.41, 7.19],
+    [32, 11, 17, 7.19],
+    [7, 20, 15, 6],
+    [7, 35, 13, 7],
+    [18, 35, 9, 7],
+    [32, 50, 11, 11],
+    [32, 62, 11, 11],
     [17, -9.8, 4.9, 4.9],
   ])
     contacts.push([x, -6, z, w, d])
   contactShadows(scene, contacts)
-  const dust = new Float32Array(492 * 3)
+  const dust = new Float32Array(720 * 3)
   for (let i = 0; i < dust.length; i += 3) {
     dust[i] = 16 + sin(i * 27) * 31
     dust[i + 1] = 5 + cos(i * 64) * 7
-    dust[i + 2] = cos(i * 77) * 35 - 22
+    dust[i + 2] = cos(i * 77) * 64 + 6
   }
   const cloud = new T.BufferGeometry()
   cloud.setAttribute('position', new T.BufferAttribute(dust, 3))

@@ -11,6 +11,10 @@ function vapour(scene) {
     seed = [],
     tint = []
   for (const [x, y, z, r, h, n, shade] of [
+    [39, 0.14, -10.2, 0.79, 2.75, 27, 0xbafaff],
+    [25, 0.09, -8.8, 1.06, 1.85, 19, 0xffeec8],
+    [9, 4.34, 18.45, 0.85, 2.69, 20, 0xfff4da],
+    [19, 8.1, 35, 1.94, 1.4, 30, 0xa1ebff],
     [2.5, 0.23, -20.5, 1.41, 4.46, 27, 0xffdfa4],
     [spots.steam.x, spots.steam.y + 0.22, spots.steam.z, 0.8, 3.5, 27, 0xe0faff],
     [spots.boil.x, spots.boil.y + 0.31, spots.boil.z, 0.74, 2.87, 19, 0xffe8cb],
@@ -99,6 +103,9 @@ function lightWells(scene) {
     [-48, 1, 0xffdba8, 30],
     [-22, 1, 0x9cdeff, 32],
     [2, 1, 0xffc982, 32],
+    [16, 1, 0xffcc8e, 10],
+    [33, 1, 0xade3f2, 14],
+    [58, 1, 0xffc783, 32],
   ]) {
     const c = new T.Color(temp)
     for (let i = -1; i <= 1; i++) {
@@ -201,13 +208,25 @@ export function createAtmosphere(scene, sun, rim, fill, renderer) {
         pool.color.set(0xffdd9e).lerp(new T.Color(0x88deff), cool)
         pool.intensity = 19 + cool * 9
       }
-      if (s.cp >= 6 && !movie) {
-        pool.position.set(33.3, 5.8, 11.6)
+      if (s.cp >= 9 && !movie) {
+        pool.position.set(33.3, 5.8, 67.6)
         pool.color.set(0xffdbac)
         pool.intensity = 63
       }
       fire.color.set(0xff6616)
-      const burner = heat > 0.05 ? { x: 16, y: 1.7, z: -42 } : x > 20 ? spots.dryer : spots.fire
+      const burner =
+        heat > 0.05
+          ? { x: 16, y: 1.7, z: -42 }
+          : s.cp === 6
+            ? spots.dryPad
+            : s.cp === 7
+              ? { x: s.cart.x, y: s.cart.y, z: s.cart.z }
+              : s.cp === 8
+                ? spots.fan
+                : x > 20
+                  ? spots.dryer
+                  : spots.fire
+      if (s.cp === 8 || s.cp === 7) fire.color.set(0x67dfff)
       fire.position.set(burner.x, burner.y + 1.1, burner.z)
       fire.intensity = (6 + heat * 16) * (1 + 0.079 * sin(time * 35) + 0.054 * cos(time * 23))
     }

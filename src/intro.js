@@ -369,9 +369,9 @@ export function createIntro(scene, actors) {
         y + 1.53 + 2.79 * pull,
         z + 5.71 + 1.08 * pull,
         0,
-        y + 0.95 + 0.26 * pull,
+        y + 0.95 + 0.48 * pull,
         z - 2.11 * pull,
-        43 + 10 * pull
+        41 + 1 * pull
       )
     return t < 12.18 ? '“这辈子，还有机会上桌吗？”' : '“趁他们还没开饭。”'
   }

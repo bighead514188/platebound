@@ -114,6 +114,7 @@ export function play(name) {
       break
     case 'slot':
     case 'fork':
+    case 'pin':
     case 'open':
       tap(t, 349)
       clang(t + 0.06, 585, 0.65, 0.35)

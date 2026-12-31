@@ -223,8 +223,8 @@ function floor(scene) {
     }
   })
   const outline = new T.Shape()
-  outline.moveTo(-23, -21)
-  outline.lineTo(55, -21)
+  outline.moveTo(-23, -77)
+  outline.lineTo(55, -77)
   outline.lineTo(55, 65)
   outline.lineTo(-23, 65)
   outline.closePath()
@@ -442,23 +442,23 @@ function vault(root, mat) {
         i === 0 || i === 13 ? bottle : i % 3 === 0 ? frost : 0xb3b49f,
         (u + w) / 2,
         (v + h) / 2 + 0.13,
-        -22,
+        6,
         width + 0.05,
         0.22,
-        86,
+        142,
         0,
         0,
         tilt
       )
-      b.box(iron, u, v - 0.13, -22, 0.183, 0.361, 86)
-      for (let k = -3; k <= 3; k++) {
-        const z = -22 + k * 13
+      b.box(iron, u, v - 0.13, 6, 0.183, 0.361, 142)
+      for (let k = -5; k <= 5; k++) {
+        const z = 6 + k * 13
         b.line(iron, 0.315, [u, v - 0.16, z], [w, h - 0.16, z])
         b.line(brass, 0.065, [u, v - 0.388, z + 0.13], [w, h - 0.388, z + 0.13])
       }
     }
-    for (let k = -3; k <= 3; k++) {
-      const z = -22 + k * 13
+    for (let k = -5; k <= 5; k++) {
+      const z = 6 + k * 13
       b.box(iron, x, 16.26, z, 39.2, 0.48, 0.48)
       b.box(steel, x, 16.5, z, 39.2, 0.082, 0.661)
       for (let n = 0; n <= 12; n++) {
@@ -470,15 +470,15 @@ function vault(root, mat) {
       }
     }
   }
-  b.box(cedar, 16, 16.15, -22, 1.04, 1.48, 86)
-  for (const x of [15.35, 16.65]) b.rod(copper, 0.238, [x, 15.43, -65], [x, 15.43, 20])
+  b.box(cedar, 16, 16.15, 6, 1.04, 1.48, 142)
+  for (const x of [15.35, 16.65]) b.rod(copper, 0.238, [x, 15.43, -65], [x, 15.43, 77])
   b.finish()
 }
 
 // The end of the east court opens to a gold-lit dining room. Layered
 // curtains, columns and shaded lamps leave the diner's silhouette readable.
 function pass(root, mat) {
-  const wall = group(root, 32, 0, 19, PI)
+  const wall = group(root, 32, 0, 75, PI)
   const b = workshop(wall, mat)
   b.box(cedar, 0, 4.53, -0.017, 23.1, 12.59, 0.64)
   b.box(fire, 0, 4.61, 0.371, 21.58, 10.42, 0.112)
@@ -593,10 +593,10 @@ export function buildHall(scene, contacts = []) {
     sky = skyline()
   floor(scene)
   vault(scene, mat)
-  facade(scene, mat, sky, -23, -22, PI / 2, 7, [0, 1, 3, 5, 6], bottle)
-  facade(scene, mat, sky, 55, -22, -PI / 2, 7, [1, 3, 6], 0x40616a)
+  facade(scene, mat, sky, -23, 6, PI / 2, 11, [0, 1, 3, 5, 6, 7, 9, 10], bottle)
+  facade(scene, mat, sky, 55, 6, -PI / 2, 11, [1, 3, 4, 6, 7, 9], 0x40616a)
   facade(scene, mat, sky, 16, -64.5, 0, 6, [0, 2, 5], red)
-  facade(scene, mat, sky, 16, 20.5, PI, 6, [3, 4, 5], bottle)
+  facade(scene, mat, sky, 16, 76.5, PI, 6, [3, 4, 5], bottle)
   baker(scene, mat)
   pass(scene, mat)
   const cold = workshop(scene, mat)
@@ -618,6 +618,9 @@ export function buildHall(scene, contacts = []) {
     [16, -31.28, -0.28, 0],
     [42.72, -18.5, 1.22, 1],
     [-6.24, 10.88, -0.12, 2],
+    [21, 25, 0.46, 0],
+    [3, 43, -0.32, 2],
+    [44.5, 39, 1.1, 1],
   ]) {
     trolley(scene, mat, x, z, angle, kind)
     for (const u of [-1.7, 0, 1.7]) contacts.push([x + u * cos(angle), -6, z - u * sin(angle), 2.64, 2.67])

@@ -22,14 +22,17 @@ import {
   select,
   shapeCrank,
   stove,
+  offset,
+  valve,
+  kitchenZ,
 } from './route.js'
 
 test('the water valve needs the noodle, and a wet solo landing still cannot fire the paddle', () => {
   const d = new Driver(1)
-  d.use(B, 'tap')
+  d.use(B, offset('tap', 0.82))
   d.move(B, 'bowl')
   assert.ok(!d.game.flags.water && !d.game.players[B].wet)
-  d.use(N, 'tap')
+  valve(d)
   assert.ok(d.game.flags.water && d.game.players[B].wet)
   d.move(B, 'weight', { jump: true })
   d.hold(45)
@@ -125,6 +128,20 @@ test('the locked mill shutter cannot be jumped from the east bank', () => {
   }
   assert.equal(d.game.cp, 2)
   assert.ok(!d.game.flags.belt && !d.game.flags.dry)
+})
+
+test('the bellows need a full stroke and a brief tap cannot prime a lane', () => {
+  const d = new Driver(3)
+  d.together('feedL', 'feedR')
+  assert.ok(d.game.bellows.every((x) => x > 0 && x < 1))
+  d.pair({ jump: true }, { jump: true })
+  d.hold(26)
+  assert.deepEqual(d.game.feed, [0, 0])
+  assert.deepEqual(d.game.bellows, [0, 0])
+  d.until((s) => s.players.every((p) => p.ground))
+  assert.deepEqual(d.game.feed, [0, 0])
+  d.until((s) => s.feed.every((v) => v === 1), 24)
+  assert.deepEqual(d.game.bellows, [1, 1])
 })
 
 test('unpowered oven lanes reject solo players even during the open window', () => {
@@ -263,12 +280,14 @@ test('a rewind clears partial pressure, crank, fan, pull, and freezer progress f
 })
 
 test('a chef catches only a pan prepared by its owner, and a waiting player can jump out', () => {
-  const d = new Driver(6)
-  d.move(N, { x: 27.15, z: -9.8 })
+  const d = new Driver(9)
+  d.move(N, { x: 27.15, z: kitchenZ(-9.8) })
   leap(d, N, 'panL')
   d.tap(N)
   d.hold(330)
   assert.ok(!d.game.players[N].brace && !d.game.flags.flipL)
+  leap(d, N, 'grill', 28, kitchenZ(-9.6))
+  d.move(N, { x: 29, z: kitchenZ(-9.7) })
   reachPan(d, B)
   d.until((s) => s.chefs[0] > 34.5)
   d.tap(B)
@@ -283,7 +302,7 @@ test('a chef catches only a pan prepared by its owner, and a waiting player can 
 })
 
 test('rewinding a chef flip cancels the flight and both pans can still complete', () => {
-  const d = new Driver(6)
+  const d = new Driver(9)
   reachPan(d, B)
   d.tap(B)
   d.until((s) => s.players[B].flight?.kind === 'flip')
@@ -291,8 +310,8 @@ test('rewinding a chef flip cancels the flight and both pans can still complete'
   d.hold(330)
   assert.ok(!d.game.players[B].flight && !d.game.players[B].brace)
   assert.ok(!d.game.flags.flipL && !d.game.flags.flipR && !d.game.flags.pass)
-  route[6](d)
-  assert.equal(d.game.cp, 7)
+  route[9](d)
+  assert.equal(d.game.cp, 10)
   assert.ok(d.game.flags.flipL && d.game.flags.flipR && d.game.flags.pass)
   assert.deepEqual(d.failures, [])
 })
@@ -302,10 +321,10 @@ test('both chefs can launch their pans from different starting phases without a 
   // depend on a moving broom contacting each handle, never on the frame of
   // the initial jump or an accidental walk through the service gate.
   for (const offset of [0, 27, 61, 95, 129, 162, 193, 217, 240, 291]) {
-    const d = new Driver(6)
+    const d = new Driver(9)
     d.hold(offset)
-    route[6](d)
-    assert.equal(d.game.cp, 7, d.context())
+    route[9](d)
+    assert.equal(d.game.cp, 10, d.context())
     assert.deepEqual(d.failures, [])
     for (const role of [B, N]) {
       const launches = d.launches[role]

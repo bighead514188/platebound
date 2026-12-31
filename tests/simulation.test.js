@@ -18,6 +18,8 @@ import {
   select,
   shapeCrank,
   stove,
+  valve,
+  kitchenZ,
 } from './route.js'
 
 test('fresh start → plate without a reset, and deterministic input replay', (t) => {
@@ -82,6 +84,7 @@ test('one character alone cannot open the trash lid or trigger a save', () => {
 
 test('a dry slice cannot launch a noodle, and water alone does not trigger it', () => {
   const d = new Driver(1)
+  d.move(N, { x: 1.24, z: -13.6 })
   d.move(N, 'launch')
   d.move(B, { x: 0, z: -14 })
   d.move(B, 'weight', { jump: true })
@@ -90,7 +93,9 @@ test('a dry slice cannot launch a noodle, and water alone does not trigger it', 
   assert.equal(d.game.players[N].soft, 0)
   d.move(B, 'bowl')
   assert.ok(!d.game.flags.water && !d.game.players[B].wet)
-  d.use(N, 'tap')
+  d.move(N, { x: 4.1, z: -13.6 })
+  d.move(N, { x: 4.1, z: -11.15 })
+  valve(d)
   d.move(N, 'launch')
   d.move(B, 'weight')
   d.hold(90)
@@ -136,7 +141,7 @@ test('all four boil selections change only the selected sections', () => {
 })
 
 test('locked mechanisms cannot be bypassed by simply running and jumping forward', () => {
-  for (const cp of [0, 1, 2, 3, 4, 5, 6]) {
+  for (const cp of checkpoints.slice(0, -1).keys()) {
     for (const [x, z] of [
       [0, -1],
       [1, 0],
@@ -144,6 +149,8 @@ test('locked mechanisms cannot be bypassed by simply running and jumping forward
       [-1, 0],
       [1, 1],
       [1, -1],
+      [-1, -1],
+      [-1, 1],
     ]) {
       const d = new Driver(cp)
       for (let i = 0; i < 360; ++i) {
@@ -189,7 +196,9 @@ test('simultaneous latch presses work for both players on the same tick', () => 
   d.move(B, 'slot')
   d.move(N, 'fork')
   d.frame({ skill: true, act: true }, { act: true })
-  assert.ok(d.game.flags.open)
+  assert.ok(d.game.flags.slot && d.game.flags.fork)
+  assert.ok(!d.game.flags.open)
+  d.until((s) => s.flags.open, 60)
 })
 
 test('rewinding during a launch cancels the pending flight and both actors can retry', () => {
@@ -225,7 +234,8 @@ test('oven closes mid-crossing, rejects the attempt and allows both to retry', (
 test('falling after a joint freeze preserves the frozen material and the ice path', () => {
   const d = new Driver(5)
   chill(d)
-  d.hold(50, { x: -1 })
+  d.move(B, { x: 32.6, z: -24 })
+  d.hold(43, { z: 1 })
   d.until((s) => s.sound === 'fall')
   assert.ok(d.game.flags.ice)
   assert.equal(d.game.players[B].hard, 'frozen')
@@ -235,16 +245,16 @@ test('falling after a joint freeze preserves the frozen material and the ice pat
 })
 
 test('sweep returns only the caught actor and both can still finish', () => {
-  const d = new Driver(6)
-  d.move(B, { x: 28.5, z: -10.7 })
+  const d = new Driver(9)
+  d.move(B, { x: 28.5, z: kitchenZ(-10.7) })
   d.until((s) => s.chefs[0] < 29 && s.time % 5.2 < 3.9)
   for (let i = 0; i < 45 && d.game.sound !== 'caught'; ++i) d.single(B, { z: 1 })
   d.until((s) => s.sound === 'caught')
   assert.equal(d.game.sound, 'caught')
-  assert.equal(d.game.players[B].z, checkpoints[6].z)
+  assert.equal(d.game.players[B].z, checkpoints[9].z)
   assert.equal(d.game.players[N].action, '')
-  route[6](d)
-  route[7](d)
+  route[9](d)
+  route[10](d)
   assert.ok(d.game.won)
   const won = structuredClone(d.game)
   d.hold(60, { z: 1 }, { x: 1 })

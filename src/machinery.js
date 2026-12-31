@@ -397,11 +397,11 @@ function slides(scene) {
     for (let i = 0; i < 3; ++i) {
       const part = pieces[i]
       const offset = x + direction * (0.217 - i * 0.091)
-      part.box(i % 2 ? silver : bronze, offset, -0.34, -0.993, 0.104, 0.371 - 0.054 * i, 2.256, 0.025)
+      part.box(i % 2 ? silver : bronze, offset, -0.34, -0.65, 0.104, 0.371 - 0.054 * i, 1.55, 0.025)
       for (const d of [-1, 1]) {
-        part.box(brass, offset, -0.34 + d * (0.175 - 0.026 * i), -0.987, 0.143, 0.053, 2.258, 0.016)
+        part.box(brass, offset, -0.34 + d * (0.175 - 0.026 * i), -0.65, 0.143, 0.053, 1.552, 0.016)
       }
-      for (const d of [-0.198, -1.008, -1.832]) {
+      for (const d of [-0.154, -0.61, -1.21]) {
         part.post(iron, offset + 0.047 * direction, -0.338, d, 0.042, 0.064, 0, half, 6)
       }
       part.box(brass, offset, -0.332, 0.145, 0.159, 0.372, 0.063, 0.027)
@@ -457,7 +457,7 @@ function slides(scene) {
         ? smoothstep(1.6 - n.actionTime, 0.412, 1.592)
         : 0
     for (let i = 0; i < stages.length; i++) {
-      stages[i].position.z = Math.max(0, progress * (q.d - 0.158) - (2 - i) * 1.757)
+      stages[i].position.z = Math.max(0, progress * (q.d - 0.158) - (2 - i) * ((q.d - 0.158) / 2.5))
     }
     const release = Number(s.flags.latch)
     for (const [j, light] of windows.entries()) {
