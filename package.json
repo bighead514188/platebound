@@ -1,7 +1,7 @@
 {
   "name": "platebound",
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "standalone": "node scripts/standalone.js",
     "test:browser": "node --test tests/browser.js",
     "test:live": "node --test tests/live-room.js",
-    "record": "node scripts/record.js"
+    "record": "node scripts/record.js",
+    "test:touch": "node --test tests/touch.js"
   },
   "dependencies": {
     "three": "^0.180.0",

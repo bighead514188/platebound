@@ -70,12 +70,12 @@ export function makeLens(renderer) {
     `,
   })
   quad.add(new T.Mesh(new T.PlaneGeometry(2, 2), material))
-  return (scene, camera, x, w, h, enabled, focus = 9) => {
+  return (scene, camera, x, w, h, enabled, focus = 9, y = 0) => {
     if (enabled) {
       const ratio = renderer.getPixelRatio()
-      // An odd window width gives one viewport an extra CSS pixel.
+      // Keep the shared target the same size for both halves of odd-sized displays.
       const width = Math.max(1, Math.round((x ? x : w) * ratio)),
-        height = Math.max(1, Math.round(h * ratio))
+        height = Math.max(1, Math.round((y || h) * ratio))
       buffer.setSize(width, height)
       uniforms.pixel.value.set(1 / width, 1 / height)
       uniforms.clip.value.set(camera.near, camera.far)
@@ -84,8 +84,8 @@ export function makeLens(renderer) {
       renderer.render(scene, camera)
       renderer.setRenderTarget(null)
     }
-    renderer.setViewport(x, 0, w, h)
-    renderer.setScissor(x, 0, w, h)
+    renderer.setViewport(x, y, w, h)
+    renderer.setScissor(x, y, w, h)
     renderer.render(enabled ? quad : scene, enabled ? lens : camera)
   }
 }

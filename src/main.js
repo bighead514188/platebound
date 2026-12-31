@@ -2,6 +2,7 @@ import { replay } from './replay.js'
 import { createGame, step, rewind, hint, prompt, sectionNames } from './sim.js'
 import { checkpoints } from './level.js'
 import { icon } from './icons.js'
+import { createTouch } from './touch.js'
 import * as sfx from './sfx.js'
 
 const $ = (sel) => document.querySelector(sel)
@@ -12,7 +13,14 @@ const menu = $('#menu'),
   modal = $('#modal')
 const sides = $$('.side'),
   choices = $$('#choices button')
-const config = { music: 0.34, sound: 0.72, quality: 'auto', mute: false }
+const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches ? createTouch() : null
+if (touch) {
+  document.documentElement.classList.add('touch')
+  hud.append(touch.element)
+  $('#pause').title = '暂停'
+  $('#fullscreen').hidden = !document.fullscreenEnabled
+}
+const config = { music: 0.34, sound: 0.72, quality: touch ? 'fast' : 'auto', mute: false }
 const read = (key, defaultValue) => {
   try {
     return JSON.parse(localStorage.getItem('plate.' + key)) ?? defaultValue
@@ -190,9 +198,10 @@ function guide(returnTo) {
     ['互动', 'E', 'K'],
     ['形变 / 选段', 'Q', 'L'],
   ]
-  panel(
-    '操作指南',
-    '<table><tr><th></th><th>面包 · 1P</th><th>挂面 · 2P</th></tr>' +
+  const instructions = touch
+    ? '<p>拖动左侧摇杆移动，同时点右侧按钮跳跃或互动。面包点「变形」折叠或卷起，挂面点「选段」切换要煮软或烘硬的部位。</p>' +
+      '<p>竖屏上下分屏，横屏左右分屏。同屏时可同时操控两人，联机时各自控制一人。点右上角暂停可回溯存档。</p>'
+    : '<table><tr><th></th><th>面包 · 1P</th><th>挂面 · 2P</th></tr>' +
       rows
         .map(([title, a, b]) => '<tr><td>' + title + '</td><td>' + kbd(a) + '</td><td>' + kbd(b) + '</td></tr>')
         .join('') +
@@ -201,7 +210,10 @@ function guide(returnTo) {
       kbd('R') +
       ' 回溯当前存档　' +
       kbd('Esc') +
-      ' 暂停</p>' +
+      ' 暂停</p>'
+  panel(
+    '操作指南',
+    instructions +
       button('done', '知道了', true) +
       (returnTo ? '' : button('show', '观看通关演示 · 含剧透')),
     returnTo
@@ -214,6 +226,7 @@ $('#guide').onclick = () => guide()
 function release() {
   keys.clear()
   taps.clear()
+  touch?.reset()
 }
 function disconnect() {
   if (ws) {
@@ -236,7 +249,8 @@ function home() {
   state = null
 }
 function load() {
-  if (!loading) loading = import('./view.js').then((m) => (view = m.createView($('#world'), config.quality)))
+  if (!loading)
+    loading = import('./view.js').then((m) => (view = m.createView($('#world'), config.quality, !!touch)))
   return loading
 }
 async function prepare(next) {
@@ -272,6 +286,12 @@ function start(cp = 0, movie = true, automatic = false) {
   current = performance.now()
   cinema.hidden = !movie
   hud.hidden = movie
+  if (touch) {
+    touch.element.hidden = automatic
+    for (const pad of touch.element.querySelectorAll('.pad')) {
+      pad.hidden = role !== null && Number(pad.dataset.player) !== role
+    }
+  }
   for (let i = 0; i < 2; i++) {
     const b = bindings[role === null ? i : 0]
     sides[i].querySelector('.keybar').innerHTML =
@@ -316,7 +336,7 @@ function online(message = '') {
     '<p>两台设备打开同一个游戏网址。房主操控面包，搭档操控挂面。</p>' +
       (message ? '<p class="warn">' + message + '</p>' : '') +
       button('create', '创建房间', true) +
-      '<hr><input id="roomId" type="text" maxlength="6" placeholder="输入 6 位房间码" autocomplete="off" aria-label="房间码">' +
+      '<hr><input id="roomId" type="text" maxlength="6" placeholder="输入 6 位房间码" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="房间码">' +
       button('join', '加入房间')
   )
   $('#create').onclick = () => prepare(() => connect())
@@ -359,7 +379,9 @@ function connect(code) {
           '<p>请把房间码告诉搭档</p><output id="code">' +
             room +
             '</output>' +
-            '<p>搭档加入后将直接从垃圾桶开始。<br>你负责面包，用 WASD 移动。</p>' +
+            '<p>搭档加入后将直接从垃圾桶开始。<br>你负责面包，' +
+            (touch ? '拖动摇杆移动。' : '用 WASD 移动。') +
+            '</p>' +
             button('cancel', '离开房间'),
           home
         )
@@ -473,7 +495,9 @@ function updateHUD(s) {
   label($('#location'), checkpoints[s.cp].title)
   label($('#note'), performance.now() < stamped ? '✓　已存档　' + checkpoints[s.cp].goal : '')
   s.players.forEach((p, i) => {
-    const names = bindings[role === null ? i : 0]
+    const names = touch
+      ? { jump: '跳跃', act: '互动', skill: i ? '选段' : '变形' }
+      : bindings[role === null ? i : 0]
     const badge = i === 0 ? '面包' : '挂面'
     label(
       sides[i].querySelector('.identity'),
@@ -505,18 +529,30 @@ const controls = [
   ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space', 'KeyE', 'KeyQ'],
   ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyJ', 'KeyK', 'KeyL'],
 ]
+// Embedded browsers can expose the Gamepad API but forbid access to it.
+let gamepadsAvailable = !!navigator.getGamepads
+function readGamepad(i) {
+  if (!gamepadsAvailable) return
+  try {
+    return navigator.getGamepads()[i]
+  } catch {
+    gamepadsAvailable = false
+  }
+}
 function inputs(i) {
-  const gamepad = navigator.getGamepads?.()[i]
+  // A network guest uses the second touch pad but the first keyboard/gamepad.
+  const pad = touch?.read(role ?? i)
+  const gamepad = readGamepad(i)
   const active = (k) => keys.has(k) || taps.has(k)
   const [left, right, up, down, jump, act, skill] = controls[i].map(active)
   const axis = (j) => (Math.abs(gamepad?.axes[j]) > 0.2 ? gamepad.axes[j] : 0)
   const button = (j) => !!gamepad?.buttons[j]?.pressed
   return {
-    x: right - left || axis(0),
-    z: down - up || axis(1),
-    jump: jump || button(0),
-    act: act || button(2),
-    skill: skill || button(3),
+    x: right - left || pad?.x || axis(0),
+    z: down - up || pad?.z || axis(1),
+    jump: jump || !!pad?.jump || button(0),
+    act: act || !!pad?.act || button(2),
+    skill: skill || !!pad?.skill || button(3),
   }
 }
 window.addEventListener('blur', release)

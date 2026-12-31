@@ -729,3 +729,444 @@ td:first-child {
     transition: none !important;
   }
 }
+
+/* The title, film and dialogs share the phone's unobstructed area. */
+html.touch {
+  --safe-x: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+html.touch #menu footer,
+html.touch #skip kbd {
+  display: none;
+}
+html.touch #menu button,
+html.touch #skip,
+html.touch #modal button {
+  touch-action: manipulation;
+  min-height: 44px;
+}
+html.touch #tools {
+  top: max(10px, 2.8dvh, var(--safe-top));
+  right: max(3vw, 12px + var(--safe-x));
+  font-size: clamp(16px, 1.55vw, 24px);
+  gap: 10px;
+}
+html.touch #tools button,
+html.touch #dismiss {
+  min-width: 44px;
+}
+html.touch #choices {
+  width: 90%;
+  gap: clamp(4px, 0.85dvh, 12px);
+}
+html.touch #choices button {
+  height: clamp(44px, 6.5dvh, 72px);
+  font-size: clamp(16px, 2.15dvh, 27px);
+  letter-spacing: 0.19em;
+}
+html.touch #menu .version {
+  right: max(3vw, 12px + var(--safe-x));
+  bottom: max(12px, var(--safe-bottom));
+}
+html.touch #cinema {
+  border-top-width: max(var(--safe-top), 6dvh);
+  border-bottom-width: max(var(--safe-bottom), 6dvh);
+  background: linear-gradient(0deg, #060907d9, transparent 28%);
+}
+html.touch #skip {
+  top: 8px;
+  right: calc(var(--safe-x) + 12px);
+  font-size: 14px;
+  padding-inline: 20px;
+  border: 1px solid #ecd5a76b;
+}
+html.touch #line {
+  width: min(90%, 100vw - 2 * var(--safe-x) - 24px);
+  bottom: max(10px, 3.3dvh);
+  font-size: clamp(15px, 2.2vw, 25px);
+  line-height: 1.55;
+  text-wrap: balance;
+}
+html.touch #load {
+  font-size: clamp(16px, 2.3dvh, 22px);
+}
+html.touch #modal {
+  position: fixed;
+  inset: var(--safe-top) var(--safe-x) var(--safe-bottom);
+  margin: auto;
+  width: min(455px, 100vw - 2 * var(--safe-x) - 28px);
+  max-width: none;
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 28px);
+  padding: 22px clamp(16px, 5vw, 32px) 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scroll-padding: 16px;
+}
+html.touch #modal h2 {
+  padding-inline: 30px;
+  margin-bottom: 16px;
+  font-size: clamp(21px, 5.9vw, 27px);
+  line-height: 1.38;
+  text-wrap: balance;
+}
+html.touch #dismiss {
+  top: 11px;
+  right: 10px;
+  font-size: 16px;
+}
+html.touch #modal p {
+  font-weight: 500;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+html.touch #modal .btn {
+  height: auto;
+  margin: 11px auto 0;
+  font-size: clamp(16px, 4.2vw, 18px);
+  line-height: 1.45;
+  white-space: normal;
+  text-wrap: balance;
+  padding-block: 9px;
+}
+html.touch #modal label {
+  min-height: 44px;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+html.touch #modal input,
+html.touch #modal select {
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+  margin: 0;
+}
+html.touch #modal #roomId {
+  font-size: 18px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+html.touch #code {
+  display: block;
+  font-size: clamp(28px, 9vw, 40px);
+  user-select: all;
+  -webkit-user-select: all;
+}
+html.touch #modal hr {
+  margin: 16px 0;
+  border-width: 1px 0 0;
+}
+
+@media (max-aspect-ratio: 1.06) {
+  html.touch #menu .illustration {
+    background:
+      linear-gradient(0deg, #0d0f0d 39%, #0d0f0dcc 45%, transparent 55%),
+      url(/kitchen.webp) 80% top / auto 61% no-repeat;
+  }
+  html.touch #menu .start {
+    width: min(83vw, 46dvh, 440px);
+    bottom: max(5dvh, var(--safe-bottom) + 12px);
+    gap: clamp(12px, 2.1dvh, 28px);
+  }
+  html.touch #menu h1 {
+    font-size: min(16vw, 8.2dvh, 96px);
+  }
+  html.touch #menu .subtitle {
+    font-size: clamp(15px, 2.1dvh, 24px);
+  }
+}
+@media (min-aspect-ratio: 1.061) {
+  html.touch #menu .start {
+    width: min(43vw, 76dvh, 620px);
+    left: max(var(--safe-x) + 8px, 4.7vw);
+    top: calc(50% + (var(--safe-top) - var(--safe-bottom)) / 2);
+    gap: clamp(12px, 4.3dvh, 52px);
+  }
+  html.touch #menu .wordmark {
+    font-size: clamp(10px, 1.2vw, 18px);
+  }
+  html.touch #menu h1 {
+    font-size: min(9.4vw, 14dvh, 145px);
+  }
+  html.touch #menu .subtitle {
+    font-size: clamp(14px, 2.2vw, 28px);
+  }
+  html.touch #choices {
+    width: 84%;
+  }
+  html.touch #choices button {
+    font-size: clamp(15px, 1.93vw, 28px);
+    height: clamp(44px, 8.5dvh, 72px);
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  html.touch #menu .version {
+    display: none;
+  }
+  html.touch #modal {
+    padding: 13px 25px 17px;
+    font-size: 15px;
+  }
+  html.touch #modal h2 {
+    margin: 2px 0 11px;
+    font-size: 21px;
+  }
+  html.touch #dismiss {
+    top: 6px;
+    right: 8px;
+  }
+  html.touch #modal p {
+    margin-block: 7px;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  html.touch #modal hr {
+    margin-block: 9px;
+  }
+  html.touch #modal .btn {
+    font-size: 16px;
+    margin-top: 7px;
+    padding: 5px 8px;
+  }
+  html.touch #modal label {
+    min-width: 0;
+    margin-bottom: 3px;
+  }
+  html.touch #modal[open]:has(#saves, #show, #quality) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+    width: min(600px, 100vw - 2 * var(--safe-x) - 28px);
+  }
+  html.touch #modal :is(h2, p, hr, #resume) {
+    grid-column: 1 / -1;
+  }
+  html.touch #modal #done {
+    grid-area: 3 / 2;
+    margin-top: 0;
+  }
+}
+@media (orientation: landscape) and (max-height: 330px) {
+  html.touch #menu .wordmark {
+    display: none;
+  }
+  html.touch #menu h1 {
+    font-size: min(8.5vw, 12dvh);
+  }
+  html.touch #menu .start {
+    gap: 8px;
+  }
+  html.touch #choices {
+    width: 100%;
+    gap: 1px;
+  }
+  html.touch #modal {
+    padding-block: 9px;
+  }
+  html.touch #modal h2 {
+    margin: 3px 0 7px;
+  }
+}
+
+/* Touch controls share the game camera's split, including after rotation. */
+.touch #world, .touch #hud, .touch #cinema {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+.touch #hud {
+  --edge: max(10px, var(--safe-x));
+  --top: max(8px, var(--safe-top));
+  --bottom: max(14px, var(--safe-bottom));
+  font-size: clamp(12px, 1.4vw, 16px);
+}
+.touch .keybar {
+  display: none;
+}
+.touch .identity {
+  top: calc(var(--top) + 3px);
+  left: var(--edge);
+  padding: 4px 8px 4px 4px;
+  gap: 6px;
+}
+.touch .identity span {
+  display: inline;
+  font-size: 0.92em;
+}
+.touch .noodle .identity {
+  left: auto;
+  right: calc(var(--edge) + 51px);
+}
+.touch #location {
+  top: calc(var(--top) + 3px);
+  padding: 6px 10px;
+  font-size: 1em;
+}
+.touch #pause {
+  top: var(--top);
+  bottom: auto;
+  left: auto;
+  right: var(--edge);
+  translate: none;
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+  background: #0c1714b5;
+}
+.touch .tip {
+  width: max-content;
+  max-width: 94%;
+  top: calc(var(--top) + 41px);
+  bottom: auto;
+  padding: 4px 11px;
+  border-bottom-width: 1px;
+  font-size: 1.03em;
+}
+.touch .tip kbd {
+  color: #0c211c;
+  height: 1.5em;
+  margin: 0 0.1em 0 0;
+}
+.touch #note {
+  top: 50%;
+  translate: -50% -50%;
+  z-index: 2;
+  white-space: normal;
+  width: max-content;
+  max-width: 90%;
+  text-align: center;
+}
+.touch #demobar {
+  bottom: var(--bottom);
+  min-height: 44px;
+}
+#touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pad {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  --accent: #f6c482;
+  --left: var(--edge);
+  --right: 12px;
+  --unit: clamp(44px, 5.9vw, 60px);
+}
+.pad[data-player='1'] {
+  --accent: #94e1d7;
+  --left: 12px;
+  --right: var(--edge);
+  left: 50%;
+}
+.stick, #touch button {
+  touch-action: none;
+  pointer-events: auto;
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 2px 9px #100a0640, inset 0 0 10px #ffd58c12;
+  background: #06131199;
+  color: #fff8e9;
+}
+.stick {
+  left: calc(var(--left) + 5px);
+  bottom: calc(var(--bottom) + 4px);
+  width: calc(1.85 * var(--unit));
+  aspect-ratio: 1;
+  background: radial-gradient(circle, #07100d80 33%, #07100d58 34%, #07100d85 70%);
+}
+.thumb {
+  width: 43%;
+  aspect-ratio: 1;
+  background: var(--accent);
+  opacity: 0.86;
+  box-shadow: 0 2px 8px #0c080660, inset 0 0 0 3px #fff3;
+  border-radius: 50%;
+  pointer-events: none;
+}
+#touch button {
+  width: var(--unit);
+  height: var(--unit);
+  font-size: clamp(13px, 1.6vw, 16px);
+  background: #0a1713b0;
+  transform: none;
+  filter: none;
+}
+#touch [data-action='jump'] {
+  right: var(--right);
+  bottom: var(--bottom);
+  width: calc(1.24 * var(--unit));
+  height: calc(1.24 * var(--unit));
+  color: #10241f;
+  background: var(--accent);
+  opacity: 0.91;
+  text-shadow: none;
+  font-size: 1.18em;
+}
+#touch [data-action='act'] {
+  right: calc(var(--right) + 1.45 * var(--unit));
+  bottom: var(--bottom);
+}
+#touch [data-action='skill'] {
+  right: calc(var(--right) + 1.06 * var(--unit));
+  bottom: calc(var(--bottom) + 1.14 * var(--unit));
+}
+#touch .pressed {
+  opacity: 1;
+  border-color: white;
+  box-shadow: 0 0 0 3px #ffffffe0, 0 0 16px var(--accent);
+}
+@media (orientation: portrait) {
+  .touch .side, .pad {
+    width: 100%;
+    height: 50%;
+    bottom: auto;
+  }
+  .touch .noodle, .pad[data-player='1'] {
+    left: 0;
+    top: 50%;
+    --top: 8px;
+  }
+  .touch .noodle .identity {
+    right: auto;
+    left: var(--edge);
+  }
+  .pad {
+    --unit: clamp(44px, 12vw, 64px);
+  }
+  .pad[data-player='0'] {
+    --bottom: 14px;
+  }
+  .touch #division {
+    inset: 50% 0 auto;
+    width: 100%;
+    height: 3px;
+    transform: translateY(-50%);
+  }
+  .touch #location {
+    left: auto;
+    right: calc(var(--edge) + 52px);
+    translate: none;
+  }
+  .touch #demobar {
+    bottom: 50%;
+    translate: -50% 50%;
+  }
+}
+@media (max-height: 345px) and (orientation: landscape), (max-height: 690px) and (orientation: portrait) {
+  .touch #hud {
+    --bottom: max(7px, var(--safe-bottom));
+  }
+  .touch .tip {
+    top: calc(var(--top) + 36px);
+  }
+  .pad {
+    --unit: 44px;
+  }
+}

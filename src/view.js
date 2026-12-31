@@ -64,7 +64,7 @@ function footLevel(s, p) {
   return y
 }
 
-export function createView(canvas, quality) {
+export function createView(canvas, quality, touch = false) {
   const renderer = new T.WebGLRenderer({
     canvas,
     antialias: true,
@@ -130,21 +130,24 @@ export function createView(canvas, quality) {
     elapsed = 0
   let width = 0,
     height = 0,
+    stacked = false,
     mode
   function resize() {
     width = innerWidth
     height = innerHeight
+    stacked = touch && height >= width
     renderer.setPixelRatio(
-      Math.min(devicePixelRatio, mode === 'high' ? 1.75 : mode === 'fast' ? 0.85 : 1.36) * rate
+      Math.min(devicePixelRatio, mode === 'high' ? 1.75 : mode === 'fast' ? (touch ? 1 : 0.85) : 1.36) * rate
     )
     renderer.setSize(width, height, false)
     renderer.setScissorTest(true)
     for (const r of players) {
-      r.cam.aspect = width / (2 * height)
+      r.cam.aspect = stacked ? (2 * width) / height : width / (2 * height)
       r.cam.fov = clamp(54 + (1 - r.cam.aspect) * 24, 50, 72)
       r.cam.updateProjectionMatrix()
     }
     movie.aspect = width / height
+    movie.fov = touch && stacked ? 64 : 44
     movie.updateProjectionMatrix()
   }
   function setQuality(value) {
@@ -208,6 +211,10 @@ export function createView(canvas, quality) {
             : dest.label
       if (behind) y = 0.73
       if (Math.abs(x - 0.5) < 0.135 && y > 0.43) y = 0.43
+      if (touch) {
+        const panelHeight = stacked ? height / 2 : height
+        y = clamp(y, Math.min(0.42, 114 / panelHeight), Math.max(0.5, 1 - 122 / panelHeight))
+      }
       if (tag.textContent !== label) tag.textContent = label
       tag.style.left = 100 * x + '%'
       tag.style.top = 100 * y + '%'
@@ -271,9 +278,12 @@ export function createView(canvas, quality) {
       const other = players[1 - i].marker,
         show = other.visible
       other.visible = false
-      const x = i * Math.floor(width / 2),
-        w = i ? width - x : Math.floor(width / 2)
-      capture(scene, players[i].cam, x, w, height, mode !== 'fast' && rate > 0.7, 8.4)
+      // WebGL's origin is at the bottom left. Player one goes on top in portrait.
+      const x = stacked ? 0 : i * Math.floor(width / 2)
+      const y = stacked && !i ? Math.floor(height / 2) : 0
+      const w = stacked || i ? width - x : Math.floor(width / 2)
+      const h = stacked && i ? Math.floor(height / 2) : height - y
+      capture(scene, players[i].cam, x, w, h, mode !== 'fast' && rate > 0.7, 8.4, y)
       other.visible = show
     }
   }
