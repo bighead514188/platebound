@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { spots, boiler } from './level.js'
 
 const { sin, cos } = Math
 const { smoothstep, lerp } = T.MathUtils
@@ -11,14 +12,13 @@ function vapour(scene) {
     tint = []
   for (const [x, y, z, r, h, n, shade] of [
     [2.5, 0.23, -20.5, 1.41, 4.46, 27, 0xffdfa4],
-    [-0.65, 1.68, -27.8, 0.56, 3.44, 17, 0xe1f6ff],
-    [2.5, 0.63, -51.6, 0.77, 2.6, 14, 0xffe2b0],
-    [-2.5, 3.02, -65.5, 1.13, 1.28, 19, 0xa9ebff],
-    [2.5, 3.02, -65.5, 1.13, 1.28, 19, 0xa9ebff],
-    [-9.85, 2.1, -23.2, 1.28, 7.9, 20, 0xffc885],
-    [10, 1.8, -33.5, 1.66, 8, 19, 0xd9edfa],
-    [-8.9, 1.2, -47.2, 1.76, 6.2, 21, 0xffbc84],
-    [10.23, 1.9, -81, 1.32, 4.2, 12, 0xffe3bd],
+    [spots.steam.x, spots.steam.y + 0.22, spots.steam.z, 0.8, 3.5, 27, 0xe0faff],
+    [spots.boil.x, spots.boil.y + 0.31, spots.boil.z, 0.74, 2.87, 19, 0xffe8cb],
+    [spots.freezeL.x, spots.freezeL.y + 0.2, spots.freezeL.z, 1.13, 1.28, 19, 0xb1f5ff],
+    [spots.freezeR.x, spots.freezeR.y + 0.2, spots.freezeR.z, 1.13, 1.28, 19, 0xb1f5ff],
+    [boiler.x, 8.95, boiler.z, 0.62, 6.8, 28, 0xffe4b7],
+    [-17.8, 8.1, -29.4, 1.28, 7.9, 20, 0xffc885],
+    [47, 8.1, -23.5, 1.3, 8, 19, 0xd9edfa],
   ]) {
     const color = new T.Color(shade)
     for (let i = 0; i < n; i++) {
@@ -32,14 +32,19 @@ function vapour(scene) {
   geo.setAttribute('position', new T.Float32BufferAttribute(points, 3))
   geo.setAttribute('cycle', new T.Float32BufferAttribute(seed, 4))
   geo.setAttribute('tint', new T.Float32BufferAttribute(tint, 3))
-  const uniforms = { time: { value: 0 }, resolution: { value: 640 } }
+  const uniforms = {
+    time: { value: 0 },
+    pressure: { value: 0 },
+    boil: { value: 0 },
+    resolution: { value: 640 },
+  }
   const mat = new T.ShaderMaterial({
     transparent: true,
     blending: T.AdditiveBlending,
     depthWrite: false,
     uniforms,
     vertexShader: `
-      uniform float time,resolution;
+      uniform float time,resolution,boil,pressure;
       attribute vec4 cycle;
       attribute vec3 tint;
       varying vec4 color;
@@ -52,7 +57,8 @@ function vapour(scene) {
         vec4 pos=modelViewMatrix*vec4(position+drift,1.);
         gl_Position=projectionMatrix*pos;
         gl_PointSize=clamp(resolution*scale/max(.1,-pos.z),1.,360.);
-        color=vec4(tint,.092*smoothstep(0.,.21,u)*(1.-smoothstep(.39,1.,u))*smoothstep(2.,5.,-pos.z));
+        float flow=distance(position.xz,vec2(29.5,-36.))<1.0?boil:(position.y>8.7?pressure:1.);
+        color=vec4(tint,flow*.122*smoothstep(0.,.21,u)*(1.-smoothstep(.39,1.,u))*smoothstep(2.,5.,-pos.z));
       }`,
     fragmentShader: `
       varying vec4 color;
@@ -71,7 +77,9 @@ function vapour(scene) {
     uniforms.resolution.value = camera.projectionMatrix.elements[5] * Math.min(960, innerHeight) * 0.61
   }
   scene.add(steam)
-  return (t) => {
+  return (t, s) => {
+    uniforms.pressure.value = 0.28 + 1.42 * s.pressure
+    uniforms.boil.value = +s.flags.cut
     uniforms.time.value = t
   }
 }
@@ -84,13 +92,13 @@ function lightWells(scene) {
     uv = [],
     col = [],
     indices = []
-  for (const [z, from, temp] of [
+  for (const [z, from, temp, origin = 0] of [
     [-13.8, -1, 0xffbe70],
     [-23, 1, 0xffd39b],
     [-42.3, -1, 0xffb164],
-    [-51.7, 1, 0xffdba8],
-    [-71, -1, 0x9cdeff],
-    [-92.8, 1, 0xffc982],
+    [-48, 1, 0xffdba8, 30],
+    [-22, 1, 0x9cdeff, 32],
+    [2, 1, 0xffc982, 32],
   ]) {
     const c = new T.Color(temp)
     for (let i = -1; i <= 1; i++) {
@@ -100,7 +108,7 @@ function lightWells(scene) {
       for (const v of [0, 1])
         for (const u of [0, 1]) {
           const dz = offset + (u - 0.5) * w * (v ? 0.55 : 1)
-          positions.push(from * (-6 + 19 * v + dz), -2.2 + 11.2 * v, z + 3 - 5 * v + dz * 0.32)
+          positions.push(origin + from * (-6 + 19 * v + dz), -2.2 + 14.2 * v, z + 3 - 5 * v + dz * 0.32)
           uv.push(u, v)
           col.push(c.r, c.g, c.b)
         }
@@ -155,19 +163,20 @@ export function createAtmosphere(scene, sun, rim, fill, renderer) {
     const movie = intro !== null
     const depth = movie ? -10.4 * smoothstep(intro, 8.2, 10.1) : (s.players[0].y + s.players[1].y) * 0.5
     const below = 1 - smoothstep(depth, -8.4, -0.9)
-    const cool = smoothstep(-center, 55, 63) * (1 - smoothstep(-center, 71, 84))
-    const heat = smoothstep(-center, 32, 40) * (1 - smoothstep(-center, 44, 50))
+    const x = movie ? 0 : (s.players[0].x + s.players[1].x) * 0.5
+    const cool = smoothstep(x, 22, 28) * smoothstep(center, -35, -26) * (1 - smoothstep(center, -15, -8))
+    const heat = smoothstep(x, 7, 14) * (1 - smoothstep(x, 18, 26)) * (1 - smoothstep(center, -38, -31))
     const indoor = 1 - below
     rays.visible = below < 0.98
-    steam(time)
+    steam(time, s)
     moisture(s.players[0], time, movie)
     fog.color.copy(gold).lerp(night, below).lerp(blue, cool).lerp(ash, heat)
     fog.near = lerp(10, 6, below)
-    fog.far = lerp(61, 24, below)
+    fog.far = lerp(74, 24, below)
     scene.background.copy(fog.color)
     scene.environmentIntensity = 0.14 + 0.074 * indoor
-    sun.target.position.set(0, depth * 0.63 - 0.6, center - 2)
-    sun.position.set(-14 + below * 7, 15, center - 11 + below * 6)
+    sun.target.position.set(x, depth * 0.63 - 0.6, center - 2)
+    sun.position.set(x - 14 + below * 7, 15 + Math.max(depth, 0), center - 11 + below * 6)
     sun.color.set(0xffd19b).lerp(new T.Color(0xc4eaff), cool)
     sun.intensity = (4.65 - heat * 2.41 - cool * 1.54 - below * 2.35) * (renderer.shadowMap.enabled ? 1 : 0.76)
     rim.color.set(0xaad6ff).lerp(new T.Color(0x85cbdc), below)
@@ -188,13 +197,19 @@ export function createAtmosphere(scene, sun, rim, fill, renderer) {
         pool.color.set(0xffbc79)
         pool.intensity = 39
       } else {
-        pool.position.set(1.68, cool > 0 ? 7.25 : 6.16, center - 2)
+        pool.position.set(x + 1.68, depth + 5.9, center - 2)
         pool.color.set(0xffdd9e).lerp(new T.Color(0x88deff), cool)
         pool.intensity = 19 + cool * 9
       }
+      if (s.cp >= 6 && !movie) {
+        pool.position.set(33.3, 5.8, 11.6)
+        pool.color.set(0xffdbac)
+        pool.intensity = 63
+      }
       fire.color.set(0xff6616)
-      fire.position.set(center > -34 ? 2.5 : 0, center > -34 ? 2.73 : 0.85, center > -34 ? -27.8 : -41.15)
-      fire.intensity = (center > -34 ? 4.34 : 24.5) * (1 + 0.079 * sin(time * 35) + 0.054 * cos(time * 23))
+      const burner = heat > 0.05 ? { x: 16, y: 1.7, z: -42 } : x > 20 ? spots.dryer : spots.fire
+      fire.position.set(burner.x, burner.y + 1.1, burner.z)
+      fire.intensity = (6 + heat * 16) * (1 + 0.079 * sin(time * 35) + 0.054 * cos(time * 23))
     }
   }
 }

@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createActor, createChef } from './actors.js'
 import { cutTiming } from './machinery.js'
-import { spots, sweeps, surfaces } from './level.js'
+import { spots, sweeps, surfaces, handles } from './level.js'
 
 const { PI, sin, cos } = Math
 const right = PI / 2,
@@ -215,44 +215,50 @@ function spray(parent, geometry, colors, count, opacity, sample) {
 }
 
 function oven(parent) {
-  const root = group(parent, 0, 0, spots.ovenL.z)
-  const b = batch(root),
-    bulbs = batch(root, lit),
-    gate = batch(root)
-  const beaconMaterial = new T.MeshBasicMaterial({ vertexColors: true })
-  const lamps = batch(root, beaconMaterial)
-  const dial = []
+  const centerZ = (spots.ovenL.z + spots.ovenR.z) / 2
+  const root = group(parent, spots.ovenL.x, surfaces.kiln.y, centerZ)
+  root.rotation.y = -right
+  const base = batch(root),
+    floorHeat = batch(root, lit)
+  const lanes = []
+  const tapX = spots.spray.z - centerZ,
+    tapZ = spots.ovenL.x - spots.spray.x
   contacts(root, [
-    [-4.8, 0.01, 0, 4.78, 9, 0.79],
-    [4.8, 0.01, 0, 4.78, 9, 0.79],
-    [spots.spray.x, 0.013, spots.spray.z - root.position.z, 3.87, 3.54, 0.81],
+    [-4.07, 0.01, 0, 1.83, 7.2, 0.79],
+    [4.07, 0.01, 0, 1.83, 7.2, 0.79],
+    [tapX, 0.013, tapZ, 2.1, 2.74, 0.81],
   ])
-  // The optional rinse sprayer is offset from the main left lane.
-  const tapX = spots.spray.x,
-    tapZ = spots.spray.z - root.position.z
-  b.drum(steel, tapX, 0.042, tapZ, 0.961, 0.079)
-  b.drum(water, tapX, 0.086, tapZ, 0.859, 0.027)
-  b.ring(silver, tapX, 0.105, tapZ, 0.715, 0.017)
-  b.path(copper, 0.094, [
-    [-5.62, 0, tapZ],
-    [-5.62, 1.73, tapZ],
-    [-5.55, 2.09, tapZ],
-    [-5.11, 2.22, tapZ],
+  // The optional rinse sprayer is offset from the north lane.
+  base.drum(steel, tapX, 0.042, tapZ, 0.961, 0.079)
+  base.drum(water, tapX, 0.086, tapZ, 0.859, 0.027)
+  base.ring(silver, tapX, 0.105, tapZ, 0.715, 0.017)
+  base.path(copper, 0.094, [
+    [-4.86, 0, tapZ],
+    [-4.86, 1.73, tapZ],
+    [-4.81, 2.09, tapZ],
+    [-4.64, 2.22, tapZ],
     [tapX, 2.14, tapZ],
     [tapX, 1.928, tapZ],
   ])
-  b.drum(gold, -5.62, 0.72, tapZ, 0.161, 0.28)
-  b.drum(ink, tapX, 1.888, tapZ, 0.328, 0.147)
-  b.drum(jade, tapX, 1.83, tapZ, 0.341, 0.058)
+  base.drum(gold, -4.86, 0.72, tapZ, 0.161, 0.28)
+  base.drum(ink, tapX, 1.888, tapZ, 0.328, 0.147)
+  base.drum(jade, tapX, 1.83, tapZ, 0.341, 0.058)
   const drops = spray(root, new T.SphereGeometry(1, 6, 4), [0xa1bdc8, 0xd5e9e8], 22, 0.8, (p, t, i, a) => {
     const h = (t * 1.84 + i * 0.283) % 1
     const radius = 0.147 + 0.396 * h
     p.position.set(tapX + radius * sin(a), 1.763 - 1.64 * h * h, tapZ + radius * cos(a))
     p.scale.set(0.031, 0.046 + 0.073 * h, 0.031)
   })
-  b.box(ink, 0, 0.009, 0, 9.2, 0.065, 4.55, 0.03)
+  base.box(ink, 0, 0.009, 0, 9.2, 0.065, 4.55, 0.03)
   for (const side of [-1, 1]) {
-    const x = side * 4.8
+    const x = side * 4.67
+    const panel = group(root)
+    panel.userData.obstacle = { x: spots.ovenL.x, y: surfaces.kiln.y + 2.08, z: centerZ + x, r: 1.7 }
+    const b = batch(panel),
+      gate = batch(root),
+      bulbs = batch(panel, lit)
+    const signal = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
+    const lamps = batch(panel, signal)
     b.box(ink, x, 0.92, 0, 1.58, 1.92, 4.9, 0.22)
     b.box(teal, x, 1.09, 0, 1.63, 1.84, 4.8, 0.2)
     b.box(steel, x, 1.9, 0, 1.64, 0.19, 4.85, 0.087)
@@ -284,12 +290,25 @@ function oven(parent) {
         -a
       )
     }
-    const needle = group(root, x, 1.294, 2.583)
+    const needle = group(panel, x, 1.294, 2.583)
     const n = batch(needle)
     n.box(crimson, 0, 0.138, 0, 0.055, 0.32, 0.04, 0.018)
     n.drum(ink, 0, 0, 0, 0.073, 0.071, right)
     n.finish()
-    dial.push(needle)
+    // An independent glass reservoir shows residual pressure from the
+    // opposite bellows after that player leaves the treadle.
+    b.box(ink, x, 0.82, 2.51, 0.95, 0.126, 0.099, 0.034)
+    const fluid = group(panel, x - 0.433, 0.82, 2.574)
+    mesh(
+      fluid,
+      new T.BoxGeometry(0.864, 0.077, 0.031),
+      new T.MeshBasicMaterial({
+        color: 0x68c5c5,
+        toneMapped: false,
+      }),
+      0.432
+    )
+
     for (let i = -1; i <= 1; ++i) lamps.egg(white, x + 0.26 * i, 0.54, 2.5, 0.09, 0.09, 0.05)
     for (let j = -4; j <= 4; j++) b.box(ink, x, 2.075, j * 0.43, 0.82, 0.02, 0.17)
     b.box(ink, side * 3.9, 0.84, 0, 0.18, 1.6, 4.48, 0.07)
@@ -298,11 +317,11 @@ function oven(parent) {
       bulbs.drum(j % 2 ? 0xff6728 : gold, side * 3.78, y, 0, 0.067, 4.25, right)
     }
     for (const offset of [-1.67, 1.67]) {
-      b.box(steel, side * 2 + offset, 0.085, 0, 0.128, 0.084, 4.29, 0.04)
+      base.box(steel, side * 2 + offset, 0.085, 0, 0.128, 0.084, 4.29, 0.04)
     }
     for (let j = -5; j <= 5; j++) {
-      b.drum(steel, side * 2, 0.046, j * 0.38, 0.063, 3.31, 0, 0, right)
-      if (j < 5) bulbs.box(0xcd4d1f, side * 2, 0.055, (j + 0.5) * 0.38, 3.18, 0.012, 0.093)
+      base.drum(steel, side * 2, 0.046, j * 0.38, 0.063, 3.31, 0, 0, right)
+      if (j < 5) floorHeat.box(0xcd4d1f, side * 2, 0.055, (j + 0.5) * 0.38, 3.18, 0.012, 0.093)
     }
     // A split lifting guard leaves an unobstructed follow camera above it.
     gate.box(steel, side * 2, 0.564, 2, 3.76, 1.12, 0.21, 0.036)
@@ -319,24 +338,34 @@ function oven(parent) {
     gate.drum(silver, side * 2, 0.967, 2.366, 0.068, 2.746, 0, 0, right)
     gate.box(silver, side * 2, 1.093, 2.047, 3.76, 0.11, 0.28, 0.053)
     lamps.box(white, side * 2, 0.045, 2.37, 3.27, 0.08, 0.112, 0.04)
+    b.finish()
+    bulbs.finish()
+    lamps.finish()
+    lanes.push({ signal, fluid, needle, hatch: gate.finish(), open: 0 })
   }
-  b.box(ink, 0, 0.43, 0, 0.4, 0.85, 4.59, 0.1)
-  b.box(steel, 0, 0.87, 0, 0.39, 0.119, 4.61, 0.053)
-  b.finish()
-  bulbs.finish()
-  lamps.finish()
-  const hatch = gate.finish()
+  base.box(ink, 0, 0.43, 0, 0.4, 0.85, 4.59, 0.1)
+  base.box(steel, 0, 0.87, 0, 0.39, 0.119, 4.61, 0.053)
+  base.finish()
+  floorHeat.finish()
   const sparks = spray(root, new T.OctahedronGeometry(), [0xff7f38, 0xffdd7a], 42, 0.83, (p, t, i, a) => {
     const h = (t * 1.12 + i * 0.233) % 1
     p.position.set((i % 2 ? -1 : 1) * (3.5 + 0.18 * sin(t * 5 + a)), h * 2.15 + 0.13, sin(a) * 1.78)
     p.scale.set(0.04, 0.135, 0.043).multiplyScalar(1 - h)
   })
   return (s, t) => {
-    beaconMaterial.color.set(s.oven ? 0x51e8ac : 0xf35331)
-    const elapsed = (s.oven ? 3 : 2) - s.ovenLeft
-    const fraction = s.time < 0.16 ? 1 : T.MathUtils.smoothstep(elapsed, 0, 0.16)
-    hatch.position.y = -1.23 * (s.oven ? fraction : 1 - fraction)
-    for (const needle of dial) needle.rotation.z = 1.82 - (s.time % 5) * 0.728
+    for (const [role, lane] of lanes.entries()) {
+      const reserve = s.feed[1 - role]
+      const open = s.oven && reserve > 0 && s.cp >= 3
+      const intensity = 0.7 + 0.26 * sin(7.6 * t)
+      lane.signal.color.set(open ? 0x54d8af : reserve ? 0xf35331 : 0xf3a443)
+      if (!reserve || (open && Math.min(s.ovenLeft, reserve * 4) < 0.7)) {
+        lane.signal.color.multiplyScalar(intensity)
+      }
+      lane.fluid.scale.x = Math.max(0.005, reserve)
+      lane.needle.rotation.z = 1.82 - (s.time % 5) * 0.728
+      lane.open += ((open ? 1 : 0) - lane.open) * 0.32
+      lane.hatch.position.y = -1.23 * lane.open
+    }
     sparks(t)
     drops(t)
   }
@@ -397,10 +426,13 @@ function cleaver(k) {
   }
 }
 
-function prep(parent) {
-  const b = batch(parent)
+function prep(scene) {
   const knife = spots.knife
+  const parent = group(scene, 0, knife.y, 0)
+  parent.userData.deck = surfaces.carver
+  const b = batch(parent)
   const blade = group(parent, knife.x - 1.68, 0.27, knife.z - 0.35)
+  blade.userData.obstacle = { x: knife.x - 1.36, y: knife.y + 3.44, z: knife.z - 0.35, r: 0.67 }
   const k = batch(blade)
   // A swing cutter with a sharpened bevel, brass rivets and a hardwood grip.
   cleaver(k)
@@ -424,7 +456,11 @@ function prep(parent) {
   const half = createActor(0)
   parent.add(half.root)
   const crumb = { form: 'slice', hard: 'baked', ground: true }
-  const knob = group(parent, 1, 0.45, -54.9),
+  const handleZ = spots.handle.z + 0.65
+  const guide = group(scene, spots.handle.x, spots.handle.y, handleZ)
+  guide.userData.deck = surfaces.pull
+  guide.rotation.y = PI
+  const knob = group(guide, 0, 0.45, 0),
     handle = batch(knob)
   handle.path(gold, 0.083, [
     [-0.79, -0.38, -0.08],
@@ -444,22 +480,54 @@ function prep(parent) {
     handle.drum(gold, 0.052 * j, 0, 0, 0.13, 0.009, 0, 0, right)
   }
   handle.finish()
-  // Flush stove insert. The lip is low enough to see the feet of the noodle.
-  const { x, z } = spots.boil
-  b.drum(ink, x, 0.032, z, 1.39, 0.08)
-  b.drum(0xa54e25, x, 0.084, z, 1.25, 0.093)
-  b.drum(copper, x, 0.165, z, 1.096, 0.217)
-  b.drum(water, x, 0.282, z, 1.021, 0.018)
-  b.ring(silver, x, 0.284, z, 1.055, 0.049)
-  b.ring(gold, x, 0.201, z, 1.097, 0.027)
+  // The saucepan has a recessed lining so an empty pot looks different
+  // from a full one from both the overhead and the shoulder camera.
+  const { x, y, z } = spots.boil
+  const saucepan = group(scene, x, y, z)
+  saucepan.userData.deck = surfaces.simmer
+  const pan = batch(saucepan)
+  pan.drum(ink, 0, 0.032, 0, 1.39, 0.08)
+  pan.drum(0xa54e25, 0, 0.084, 0, 1.25, 0.093)
+  const lip = [
+    [0.007, 0.064],
+    [1.01, 0.064],
+    [1.09, 0.14],
+    [1.09, 0.284],
+    [1.02, 0.284],
+    [0.98, 0.153],
+    [0.907, 0.122],
+    [0.007, 0.122],
+  ]
+  pan.add(
+    new T.LatheGeometry(
+      lip.map(([r, h]) => new T.Vector2(r, h)),
+      52
+    ),
+    copper,
+    0,
+    0,
+    0
+  )
+  pan.drum(steel, 0, 0.129, 0, 0.95, 0.011)
+  pan.ring(silver, 0, 0.284, 0, 1.055, 0.049)
+  pan.ring(gold, 0, 0.201, 0, 1.097, 0.027)
   for (let i = 0; i < 8; i++) {
     const a = (tau * i) / 8
-    b.box(ink, x + 1.25 * sin(a), 0.128, z + 1.25 * cos(a), 0.123, 0.128, 0.267, 0.029, 0, a)
+    pan.box(ink, 1.25 * sin(a), 0.128, 1.25 * cos(a), 0.123, 0.128, 0.267, 0.029, 0, a)
   }
-  b.ring(0x9aafa5, x, 0.292, z, 0.847, 0.014)
-  b.drum(steel, x + 1.217, 0.22, z, 0.163, 0.42, 0, 0, right)
-  b.box(wood, x + 2.05, 0.23, z, 1.45, 0.274, 0.41, 0.123)
-  b.drum(gold, x + 2.469, 0.363, z, 0.071, 0.031)
+  pan.drum(steel, 0, 0.22, -1.217, 0.163, 0.42, right)
+  pan.box(wood, 0, 0.23, -2.05, 0.41, 0.274, 1.45, 0.123)
+  pan.drum(gold, 0, 0.363, -2.469, 0.071, 0.031)
+  pan.finish()
+  contacts(saucepan, [
+    [0, 0.014, 0, 4.95, 5.38, 0.81],
+    [0, 0.014, -1.87, 0.91, 2.16, 0.36],
+  ])
+  const liquid = group(saucepan)
+  const surface = batch(liquid)
+  surface.drum(water, 0, 0.282, 0, 1.021, 0.018)
+  surface.ring(0x9aafa5, 0, 0.292, 0, 0.847, 0.014)
+  surface.finish()
   // Herbs and a few crumbs on the cutting board give the tools scale.
   for (let j = 0; j < 20; ++j) {
     const a = 2.39996 * j
@@ -474,28 +542,21 @@ function prep(parent) {
       size * 0.85
     )
   }
-  garnish(b, -4.75, -50.4, -0.198)
-  garnish(b, -5.08, -51.05, 0.73)
+  garnish(b, knife.x - 1.67, knife.z + 1.91, -0.198)
+  garnish(b, knife.x + 1.66, knife.z - 1.98, 2.83)
   b.finish()
   contacts(parent, [
-    [x, 0.014, z, 5.8, 5.38, 0.81],
-    [x + 1.87, 0.014, z, 3.93, 0.91, 0.36],
     [knife.x, 0.012, knife.z, 4.64, 4.58, 0.81],
     [knife.x - 1.68, 0.01, knife.z - 0.35, 1.9, 1.87, 0.48],
-    [-4.75, 0.011, -50.4, 1.88, 1.58, 0.79],
-    [-5.08, 0.011, -51.05, 1.88, 1.58, 0.79],
+    [knife.x - 1.67, 0.011, knife.z + 1.91, 1.52, 1.44, 0.79],
+    [knife.x + 1.66, 0.011, knife.z - 1.98, 1.52, 1.44, 0.79],
   ])
-  const steam = spray(parent, new T.PlaneGeometry(1, 1), [0xf6efe6, 0xd5e7dd], 19, 0.24, (p, t, i, a) => {
-    const h = (t * 0.394 + i * 0.257) % 1
-    p.position.set(x + 0.487 * sin(a) + 0.235 * cos(h * 4.8), 0.326 + h * 2.237, z + 0.381 * cos(a))
-    p.rotation.set(-0.415, sin(a) * 0.2, 0.167 * cos(7.4 * h))
-    p.scale.set(0.577 + 0.674 * h, 1.028 + h, 1).multiplyScalar(sin(h * PI) ** 0.65)
-  })
-  const foam = spray(parent, new T.SphereGeometry(1, 7, 5), [0xeafffe, 0xcdfdff], 26, 0.36, (p, t, i, a) => {
+  const foam = spray(liquid, new T.SphereGeometry(1, 7, 5), [0xeafffe, 0xcdfdff], 26, 0.36, (p, t, i, a) => {
     const h = (t * 1.65 + i * 0.251) % 1
-    p.position.set(x + 0.71 * sin(a) + 0.15 * cos(h * 3), 0.29 + h * 0.131, z + 0.65 * cos(a))
+    p.position.set(0.71 * sin(a) + 0.15 * cos(h * 3), 0.29 + h * 0.131, 0.65 * cos(a))
     p.scale.setScalar(sin(h * PI) * 0.063)
   })
+  let tension = 0
   return (s, t) => {
     const noodle = s.players[1]
     const { age, contact, fall, press, lift } = cutTiming(s)
@@ -517,43 +578,59 @@ function prep(parent) {
       half.root.rotation.set(0.19 * (1 - settle), -0.21 * settle, 0.142 * sin(PI * settle))
       half.update(crumb, t)
     }
-    knob.position.y = 0.309 + 0.141 * lift + 0.058 * sin(PI * T.MathUtils.smoothstep(age, 0.32, 0.4))
+    tension += ((s.flags.latch ? 1 : 0) - tension) * 0.35
+    knob.position.y = 0.309 + 0.141 * tension + 0.044 * sin(PI * tension)
+    liquid.visible = lift > 0
+    liquid.position.y = -0.14 * (1 - lift)
+    if (liquid.visible) foam(t)
     // Match the arc of the hook in the actor's segmented noodle rig.
     const pull = noodle.action === 'handle' ? T.MathUtils.clamp((1.18 - noodle.actionTime) / 0.85, 0, 1) : 0
-    knob.position.z = -54.9 + 0.7 * (s.flags.drawer ? 1 : pull)
-    foam(t)
-    steam(t)
+    knob.position.z = 0.7 * (s.flags.drawer ? 1 : pull)
   }
 }
 
-function freezer(parent) {
-  const b = batch(parent),
-    lights = batch(parent, lit),
-    rotors = []
-  const z = spots.freezeL.z
+function freezer(scene) {
+  const parent = group(scene, surfaces.cooler.x, surfaces.cooler.y, spots.freezeL.z)
+  parent.rotation.y = PI
+  parent.userData.deck = surfaces.cooler
+  const base = batch(parent)
+  const rotors = []
+  const z = 0
   contacts(parent, [
-    [-2.5, 0.012, z, 6.28, 6.28, 0.65],
-    [2.5, 0.012, z, 6.28, 6.28, 0.65],
-    [-5.3, 0.01, z, 3.39, 8.63, 0.71],
-    [5.3, 0.01, z, 3.39, 8.63, 0.71],
+    [-2.5, 0.012, z, 5.21, 4.92, 0.65],
+    [2.5, 0.012, z, 5.21, 4.92, 0.65],
+    [-5.06, 0.01, z + 0.31, 1.86, 5.47, 0.71],
+    [5.06, 0.01, z + 0.31, 1.86, 5.47, 0.71],
   ])
   for (const side of [-1, 1]) {
-    const x = side * 2.5
+    // The cabinet faces north, so its local right is world west.
+    const role = side > 0 ? 0 : 1
+    const vent = role ? spots.freezeR : spots.freezeL
+    const x = surfaces.cooler.x - vent.x
     const hatch = group(parent, x, 0.092, z),
       fan = batch(hatch)
-    b.drum(ink, x, 0.041, z, 1.38, 0.074)
-    b.ring(silver, x, 0.076, z, 1.385, 0.083)
-    lights.ring(0x85b3c1, x, 0.093, z, 1.245, 0.056)
+    base.drum(ink, x, 0.041, z, 1.38, 0.074)
+    base.ring(silver, x, 0.076, z, 1.385, 0.083)
+    const glow = new T.MeshBasicMaterial({ toneMapped: false })
+    mesh(parent, new T.TorusGeometry(1.245, 0.056, 8, 52), glow, x, 0.093, z).rotation.x = right
     fan.drum(silver, 0, 0, 0, 0.215, 0.106)
     for (let i = 0; i < 6; i++) {
       const a = (i * tau) / 6
       fan.egg(i % 2 ? silver : steel, 0.64 * sin(a), 0, 0.64 * cos(a), 0.21, 0.042, 0.52, 0, a + 0.34, 0)
     }
     fan.finish()
-    rotors.push(hatch)
-    for (let k = 1; k <= 5; k++) b.ring(steel, x, 0.16, z, k * 0.228, 0.018)
-    for (let j = 0; j < 3; j++) b.box(steel, x, 0.17, z, 2.61, 0.037, 0.031, 0, 0, (j * PI) / 3)
+    for (let k = 1; k <= 5; k++) base.ring(steel, x, 0.16, z, k * 0.228, 0.018)
+    for (let j = 0; j < 3; j++) base.box(steel, x, 0.17, z, 2.61, 0.037, 0.031, 0, 0, (j * PI) / 3)
     const wall = side * 5.3
+    const cabinet = group(parent)
+    cabinet.userData.obstacle = {
+      x: surfaces.cooler.x - wall,
+      z: spots.freezeL.z - 0.27,
+      y: surfaces.cooler.y + 1.94,
+      r: 1.32,
+    }
+    const b = batch(cabinet),
+      lights = batch(cabinet, glow)
     b.box(teal, wall, 0.837, z + 0.27, 1.054, 1.831, 4.97, 0.201)
     b.box(steel, wall, 1.704, z + 0.27, 1.173, 0.281, 5.044, 0.104)
     b.box(frost, wall, 1.858, z + 0.27, 1.111, 0.162, 4.935, 0.079)
@@ -576,12 +653,16 @@ function freezer(parent) {
     b.box(ink, wall, 1.02, z + 2.754, 0.82, 0.814, 0.083, 0.038)
     for (let j = 0; j < 3; j++)
       lights.box(0x97d2db, wall, 1.021, z + 2.799, 0.641, 0.029, 0.013, 0, 0, 0, (j * PI) / 3)
-    for (let j = 0; j < 5; j++) {
-      lights.box(0x89b3bb, wall - side * 0.53, 0.48 + j * 0.201, z + 0.27, 0.044, 0.061, 3.75)
+    const charge = group(cabinet, wall - side * 0.55, 0.433, 0.27)
+    mesh(charge, new T.BoxGeometry(0.044, 0.98, 3.75), glow, 0, 0.49)
+    for (let j = 0; j < 6; j++) {
+      b.box(ink, wall - side * 0.58, 0.417 + j * 0.201, 0.27, 0.046, 0.124, 3.76)
     }
+    b.finish()
+    lights.finish()
+    rotors.push({ role, side, hatch, glow, charge })
   }
-  b.finish()
-  lights.finish()
+  base.finish()
   const flakes = spray(
     parent,
     new T.OctahedronGeometry(),
@@ -596,22 +677,221 @@ function freezer(parent) {
     }
   )
   return (s, t) => {
-    rotors[0].rotation.y = t * 7.1
-    rotors[1].rotation.y = -t * 7.1
+    for (const fan of rotors) {
+      const occupied = fan.role ? s.flags.chillR : s.flags.chillL
+      fan.hatch.rotation.y = fan.side * t * 7.1
+      fan.glow.color.set(s.flags.ice ? 0x56e5bc : occupied ? 0xc1f5ff : 0x4c869f)
+      if (occupied && !s.flags.ice) fan.glow.color.multiplyScalar(0.85 + 0.15 * sin(9 * t))
+      fan.charge.scale.y = 0.012 + 0.988 * s.chill
+    }
     flakes(t)
   }
 }
 
+// Each handle reaches just inside the outer bristles as a brush turns.
+// A visible cable runs from each pivot to its own latch on the pass.
+function sautePans(parent) {
+  const grill = surfaces.grill
+  const steelwork = batch(parent)
+  const rail = group(parent, grill.x, 0, 0.358)
+  const guard = batch(rail)
+  guard.box(ink, 0, 0.145, 0, 11.61, 0.31, 0.176, 0.042)
+  for (const y of [0.37, 1.03, 1.78]) {
+    guard.drum(y === 1.78 ? gold : steel, 0, y, 0, 0.069, 11.65, 0, 0, right)
+  }
+  for (let j = -12; j <= 12; j++) {
+    guard.drum(Math.abs(j) === 12 ? gold : steel, j * 0.474, 0.964, 0, 0.036, 1.61)
+  }
+  guard.finish()
+  steelwork.box(ink, grill.x, 0.024, 0.358, 11.96, 0.044, 0.327)
+  let opened = 0
+  const flippers = [surfaces.panL, surfaces.panR].map((q, role) => {
+    const dish = role ? surfaces.dishR : surfaces.dishL
+    const side = role ? 1 : -1,
+      tint = role ? teal : crimson
+    const start = V(q.x, q.y, q.z)
+    const tip = V(handles[role], 0.397, sweeps[role])
+    const reach = tip.clone().sub(start)
+    const axis = V(dish.z - q.z, 0, q.x - dish.x).normalize()
+    const pan = group(parent, q.x, q.y, q.z)
+    pan.userData.deck = q
+    const skillet = batch(pan)
+    const mount = group(parent, q.x, 0, q.z)
+    mount.userData.deck = q
+    const bracket = batch(mount)
+    bracket.box(teal, -1.61 * side, -0.228, 0, 3.79, 0.447, 1.15, 0.094)
+    bracket.box(ink, -1.56 * side, -0.084, 0, 3.58, 0.147, 1.33, 0.061)
+    bracket.drum(steel, 0, 0.033, 0, 0.738, 0.273)
+    bracket.drum(gold, 0, 0.21, 0, 0.354, 0.41)
+    const coils = Array.from({ length: 61 }, (_, j) => [
+      0.434 * cos((j * PI) / 6),
+      0.137 + j * 0.012,
+      0.434 * sin((j * PI) / 6),
+    ])
+    bracket.finish()
+    const spring = batch(mount)
+    spring.path(copper, 0.047, coils)
+    spring.drum(ink, 0, 0.845, 0, 0.601, 0.204)
+    const coil = spring.finish()
+    // Shallow cast-iron bowl, rolled edge and seasoned copper underside.
+    const profile = [
+      [0.001, -0.145],
+      [1.44, -0.145],
+      [1.58, -0.137],
+      [1.72, -0.054],
+      [1.86, 0.212],
+      [1.89, 0.279],
+      [1.826, 0.284],
+      [1.715, 0.124],
+      [1.58, 0.011],
+      [0.001, 0.011],
+    ]
+    skillet.add(
+      new T.LatheGeometry(
+        profile.map(([r, y]) => new T.Vector2(r, y)),
+        48
+      ),
+      ink,
+      0,
+      0,
+      0
+    )
+    skillet.ring(silver, 0, 0.273, 0, 1.856, 0.041)
+    skillet.ring(copper, 0, -0.121, 0, 1.551, 0.059)
+    skillet.ring(tint, 0, 0.018, 0, 1.415, 0.046)
+    for (let j = 0; j < 8; ++j) {
+      const a = (j * PI) / 4
+      skillet.drum(steel, 1.536 * sin(a), 0.025, 1.536 * cos(a), 0.044, 0.026)
+    }
+    // The square insulated bed and the long wire guide match the two
+    // different cross-sections of the frozen ingredients.
+    if (role === 0) {
+      skillet.box(crimson, 0, 0.015, 0, 1.637, 0.048, 1.642, 0.022)
+      for (let j = -3; j <= 3; ++j) {
+        skillet.box(0x432d25, 0.216 * j, 0.044, 0, 0.148, 0.021, 1.35)
+      }
+      for (const d of [-1, 1]) skillet.box(gold, d * 0.85, 0.087, 0, 0.09, 0.174, 1.39, 0.04)
+    } else {
+      skillet.box(teal, 0, 0.032, 0, 0.526, 0.046, 2.44, 0.02)
+      for (const d of [-1, 1]) {
+        skillet.drum(gold, d * 0.181, 0.091, 0, 0.046, 2.153, right)
+        skillet.ring(silver, 0, 0.101, d * 1.061, 0.19, 0.051, 0)
+      }
+    }
+    skillet.finish()
+    const link = group(pan)
+    link.rotation.y = Math.atan2(reach.x, reach.z)
+    const rod = batch(link)
+    const length = Math.hypot(reach.x, reach.z)
+    rod.path(steel, 0.11, [
+      [0, -0.121, 1.21],
+      [0, -0.11, 1.63],
+      [0, -0.22, 1.93],
+      [0, reach.y, length - 0.127],
+      [0, reach.y, length],
+    ])
+    rod.box(tint, 0, reach.y, length, 0.525, 0.336, 0.541, 0.094)
+    rod.drum(gold, 0, reach.y + 0.171, length, 0.172, 0.046)
+    rod.finish()
+
+    const post = grill.x + 5.791 * side
+    steelwork.path(copper, 0.054, [
+      [tip.x, 0.191, tip.z],
+      [post, 0.075, tip.z + 0.812],
+      [post, 0.063, -1.05],
+      [post, 0.26, -0.11],
+      [post, 0.876, 0.277],
+    ])
+    steelwork.box(tint, post, 0.922, 0.35, 0.418, 1.844, 0.496, 0.086)
+    steelwork.drum(gold, post, 1.851, 0.35, 0.226, 0.092)
+    const latch = group(parent, post, 1.338, 0.05)
+    const lever = batch(latch)
+    lever.box(gold, -side * 0.304, 0, 0, 0.741, 0.154, 0.144, 0.063)
+    lever.drum(steel, 0, 0, 0, 0.165, 0.227, right)
+    lever.finish()
+    const lamp = new T.MeshBasicMaterial({ toneMapped: false })
+    const glass = batch(parent, lamp)
+    glass.egg(0xffffff, post, 1.935, 0.35, 0.149)
+    for (let i = 1; i <= 4; ++i) {
+      glass.egg(0xffffff, post, 0.087, tip.z + ((0.12 - tip.z) * i) / 5, 0.077, 0.046, 0.121)
+    }
+    glass.finish()
+    mesh(pan, new T.TorusGeometry(1.739, 0.032, 7, 54), lamp, 0, 0.182, 0).rotation.x = right
+
+    const stack = group(parent, dish.x, 0, dish.z)
+    stack.userData.deck = dish
+    const plates = batch(stack)
+    const outline = [
+      [0.926, -0.21],
+      [1.011, -0.165],
+      [1.274, -0.025],
+      [1.294, 0.063],
+      [1.268, 0.083],
+      [1.161, 0.04],
+      [1.03, 0],
+    ]
+    for (let j = 0; j < 6; j++) {
+      const y = (dish.y * (j + 1)) / 6
+      plates.drum(porcelain, 0, y - 0.121, 0, 1.044, 0.241)
+      plates.add(
+        new T.LatheGeometry(
+          outline.map(([r, h]) => new T.Vector2(r, h)),
+          36
+        ),
+        porcelain,
+        0,
+        y,
+        0
+      )
+      plates.ring(j === 5 ? gold : tint, 0, y + 0.041, 0, 1.283, 0.019)
+    }
+    plates.finish()
+    contacts(stack, [[0, 0.016, 0, 3.17, 3.17, 0.85]])
+    let locked = 0,
+      wind = 0
+    return (s, t, dt) => {
+      const player = s.players[role]
+      const flipped = role ? s.flags.flipR : s.flags.flipL
+      const kick = player.flight?.kind === 'flip' ? player.flight.t : -1
+      const hitting = Math.abs(s.chefs[role] - tip.x) <= 1.6
+      const impulse = kick < 0 ? 0 : sin(kick * 14) * Math.exp(-kick * 4.3)
+      const engaged = player.brace || flipped
+      wind += ((player.brace ? 1 : 0) - wind) * (1 - Math.exp(-dt * 19))
+      locked += ((flipped ? 1 : 0) - locked) * (1 - Math.exp(-dt * 11))
+      const rise = (impulse > 0 ? 1.15 : 0.41) * impulse - wind * 0.062
+      pan.position.y = q.y + rise
+      coil.scale.y = 1 + rise / 0.947
+      pan.quaternion.setFromAxisAngle(axis, 0.625 * impulse - 0.048 * wind + (!engaged && hitting ? 0.047 : 0))
+      lamp.color.set(flipped ? 0x55d6ac : player.brace ? 0xffda7d : role ? 0x5eadbd : 0xd05c42)
+      if (!flipped) lamp.color.multiplyScalar(0.74 + 0.24 * sin(t * (player.brace ? 11 : 3.42)))
+      latch.rotation.z = -side * locked * right
+    }
+  })
+  steelwork.finish()
+  let last = 0
+  return (s, t) => {
+    const dt = T.MathUtils.clamp(t - last, 0.001, 0.2)
+    last = t
+    opened += ((s.flags.pass ? 1 : 0) - opened) * (1 - Math.exp(-17 * dt))
+    rail.position.y = -1.97 * opened
+    for (const update of flippers) update(s, t, dt)
+  }
+}
+
 function crew(parent) {
-  const b = batch(parent)
+  const pans = sautePans(parent)
+  const center = surfaces.grill.x
+  const b = batch(group(parent, center))
   const updates = sweeps.map((z, index) => {
     const side = index ? 1 : -1
     const chef = createChef()
     parent.add(chef.root)
     chef.root.scale.setScalar(2.43)
-    chef.root.position.set(side * 9.52, -6, z - 2.38)
-    chef.root.rotation.y = -side * 1.03
-    const brush = group(parent, 0, 0, z)
+    chef.root.position.set(center + side * 10.31, -6, z + 4.32)
+    chef.root.rotation.y = PI + side * 1.03
+    chef.root.userData.obstacle = { x: chef.root.position.x, z: chef.root.position.z, y: 5.8, r: 2.1 }
+    const brush = group(parent, center, 0, z)
+    brush.rotation.y = PI
     const f = batch(brush)
     contacts(brush, [[0, 0.012, 0, 6.51, 3.32, 0.67]])
     f.box(wood, 0, 0.415, 0, 3.13, 0.34, 1.31, 0.145)
@@ -668,12 +948,12 @@ function crew(parent) {
     return (s, t) => {
       const x = s.chefs[index]
       chef.update(t + index * 2)
-      chef.root.rotation.y = -side * (1.11 - x * side * 0.039)
+      chef.root.rotation.y = PI + side * (1.22 - (x - center) * side * 0.039)
       chef.head.rotation.x += 0.234
-      const arm = chef.arms[index]
-      arm.rotation.x = -0.75 - (0.18 * side * x) / 4.4
-      arm.rotation.z = side * 0.267
-      arm.localToWorld(hand.set(side * 0.236, -0.928, 0.995))
+      const arm = chef.arms[1 - index]
+      arm.rotation.x = -1.04 - (0.125 * side * (x - center)) / 4.4
+      arm.rotation.z = -side * 0.267
+      arm.localToWorld(hand.set(-side * 0.236, -0.928, 0.995))
       warning.color.setRGB(1, 0.13 + 0.1 * sin(9 * t), 0.025)
       brush.position.x = x
       tip.set(x, 0.713, z)
@@ -685,6 +965,7 @@ function crew(parent) {
   })
   b.finish()
   return (s, t) => {
+    pans(s, t)
     for (const update of updates) update(s, t)
   }
 }
@@ -772,8 +1053,10 @@ function garnish(b, x, z, a) {
 }
 
 function table(parent) {
-  const root = group(parent, 0, surfaces.plates.y, spots.plateL.z)
-  const place = group(parent, 0, 0, spots.plateL.z)
+  const plate = surfaces.plates
+  const root = group(parent, plate.x, plate.y, plate.z)
+  const place = group(parent, plate.x, 0, plate.z)
+  root.rotation.y = place.rotation.y = PI
   const cutlery = batch(place)
   const b = batch(root)
   const shadows = []
@@ -875,9 +1158,11 @@ function table(parent) {
   contacts(place, under)
   contacts(root, shadows)
   const guest = createChef('guest')
-  parent.add(guest.root)
+  const seat = group(parent, plate.x, 0, plate.z + 9.54)
+  seat.rotation.y = PI
+  seat.add(guest.root)
   guest.root.scale.setScalar(2.44)
-  guest.root.position.set(0, -6, -106.54)
+  guest.root.position.y = -6
   const colors = [gold, 0xbe8b56, 0x803e24, 0xcbab68, 0xffedb1]
   const burst = group(root)
   const scatter = spray(burst, new T.BoxGeometry(0.076, 0.136, 0.017), colors, 106, 1, (p, t, i, a) => {
@@ -903,17 +1188,19 @@ function table(parent) {
 }
 
 export function createFinale(scene) {
-  const sections = [oven, prep, freezer, crew, table].map((build, i) => {
-    const node = group(scene, 0, [surfaces.kiln.y, surfaces.board.y, surfaces.cooler.y, 0, 0][i], 0)
-    const update = build(node)
-    const z = [-41.5, -52.5, -65.5, -85, -97][i]
-    return { node, update, z }
+  const sections = [
+    [oven, surfaces.kiln, 28],
+    [prep, surfaces.board, 30],
+    [freezer, surfaces.cooler, 29],
+    [crew, surfaces.grill, 30],
+    [table, surfaces.plates, 29],
+  ].map(([build, anchor, radius]) => {
+    const node = group(scene)
+    return { node, update: build(node), anchor, radius }
   })
   return (s, t) => {
-    const a = s.players[0].z,
-      b = s.players[1].z
-    for (const { node, update, z } of sections) {
-      node.visible = z <= Math.max(a, b) + 14 && z >= Math.min(a, b) - 34
+    for (const { node, update, anchor, radius } of sections) {
+      node.visible = s.players.some((p) => Math.hypot(p.x - anchor.x, p.z - anchor.z) < radius)
       if (node.visible) update(s, t)
     }
   }

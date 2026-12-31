@@ -43,7 +43,7 @@ export function makeLens(renderer) {
       }
       void main(){
         float d=distanceAt(coord);
-        float radius=smoothstep(focus+2.,focus+25.,d)*.01;
+        float radius=smoothstep(focus+3.,focus+32.,d)*.0064;
         radius+=.005*(1.-smoothstep(1.,3.2,d));
         vec2 stepSize=pixel/pixel.y;
         vec3 base=sampleFilm(coord);

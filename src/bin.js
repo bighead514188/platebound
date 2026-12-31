@@ -176,7 +176,7 @@ function patina(film) {
       float section = front*(1.-smoothstep(3.,3.45,eye.y));
       float away = smoothstep(.72, 2.08, abs(eye.x));
       float alpha = max(nearLens, section*(1.-away));
-      if (!story && alpha>.001) {
+      if (!story && cameraPosition.y < 12. && alpha>.001) {
         float dither = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))));
         if(dither<alpha) discard;
       }

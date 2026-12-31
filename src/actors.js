@@ -476,9 +476,10 @@ function swing(s, arm, leg, gait, run, air, t) {
   arm.rotation.x = -s * sin(gait) * run * 0.83 - 0.12
   arm.rotation.z = s * ((air ? 1.42 : 0.13) + 0.1 * cos(t * 4) + run * 0.14)
 }
-// Integrate the centre line in arc length, then sweep a circular profile along
+// Integrate the centre line in arc length, then sweep a flattened profile along
 // its local normal. Only the boiled thirds are allowed to introduce curvature.
 function strandRig(parent) {
+  const cross = (v) => Math.sign(v) * Math.pow(Math.abs(v), 0.62)
   const count = 48,
     sides = 16
   const pos = new Float32Array((count + 1) * sides * 3)
@@ -505,15 +506,30 @@ function strandRig(parent) {
     }
   geo.setAttribute('uv', new T.BufferAttribute(uv, 2))
   const mat = pastaMat.clone()
-  mesh(parent, geo, mat).frustumCulled = false
+  // A pale edge catches backlight on the toasted, narrow side of the strand.
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      float edge = 1.-abs(dot(normalize(vViewPosition),normal));
+      outgoingLight+=vec3(.96,.84,.62)*smoothstep(.28,.78,edge);
+      #include <opaque_fragment>`
+    )
+  }
+  const strand = mesh(parent, geo, mat)
+  strand.name = 'wheat-strand'
+  strand.frustumCulled = false
   const faceBase = group(parent)
-  const head = group(faceBase, 0, 0, 0.091)
+  const head = group(faceBase, 0, 0, 0.031)
+  head.scale.set(0.5, 0.66, 0.44)
   const eyes = face(head, true)
   const band = group(faceBase, 0, 0.169, 0)
-  neckerchief(band, false, teal)
+  const collar = group(band)
+  collar.scale.set(0.48, 0.76, 0.4)
+  neckerchief(collar, false, teal)
   band.rotation.z = -0.09
-  const knot = ribbon(band, teal, -1, 0.85)
-  knot.position.set(-0.035, 0.008, -0.104)
+  const knot = ribbon(band, teal, -1, 0.76)
+  knot.position.set(-0.017, 0.008, -0.046)
   knot.rotation.z = 0.325
   const mid = group(parent)
   const arms = [-1, 1].map((s) => arm(mid, s, teal))
@@ -523,14 +539,16 @@ function strandRig(parent) {
     glintStart = -10
   const glint = color(0x58fbee)
   const c = color(0)
-  const dry = color(0xf1c471),
-    boiled = color(0xffeabc),
+  const dry = color(0xffedbf),
+    boiled = color(0xfff6db),
     ice = color(0xc9e4e6),
-    toast = color(0xb66b33)
+    toast = color(0xf0ae61)
   for (let i = 0; i < 2; i++) {
     const s = i * 2 - 1
-    arms[i].position.set(s * 0.059, 0, 0)
-    legs[i].position.set(s * 0.075, 0.31, 0)
+    arms[i].position.set(s * 0.032, 0, 0)
+    legs[i].position.set(s * 0.042, 0.31, 0)
+    arms[i].scale.set(0.76, 0.82, 0.76)
+    legs[i].scale.set(0.74, 1, 0.74)
   }
   return (p, t, gait, run, air) => {
     if (lastSection && p.section && p.section !== lastSection) glintStart = t
@@ -539,7 +557,7 @@ function strandRig(parent) {
     const pulse = time < 0 ? 0 : 1 - T.MathUtils.smoothstep(time, 0.48, 1.22)
     const frozen = p.hard === 'frozen'
     const baked = p.hard === 'baked'
-    mat.emissive.set(frozen ? 0x12617f : 0)
+    mat.emissive.set(frozen ? 0x12617f : baked ? 0x54280f : 0x3f301c)
     for (let j = 0; j < 3; j++) vals[j] += ((p.soft & (4 >> j) ? 1 : 0) - vals[j]) * 0.2
     let x = 0,
       y = 0.261,
@@ -561,8 +579,8 @@ function strandRig(parent) {
       const goalAngle = dir * amp * (1.05 + sway) * sin(Math.min(1, phase) * PI) * (1 - reach)
       angle += 0.5 * (goalAngle - angle)
       if (i > 0) {
-        x += (sin(angle) * 2.02) / count
-        y += (cos(angle) * 2.02) / count
+        x += (sin(angle) * 2.32) / count
+        y += (cos(angle) * 2.32) / count
       }
       // The rigid length rotates as a unit. The flexible portion loops around
       // the handle; the centre bend instead goes over the crank like a strap.
@@ -597,7 +615,7 @@ function strandRig(parent) {
       }
       const bevel = i === 0 || i === count ? 0 : i === 1 || i === count - 1 ? 0.97 : 1
       const r =
-        (0.066 + 0.031 * T.MathUtils.smoothstep(f, 0.63, 0.79) + 0.004 * amp + 0.0017 * sin(i * 0.46)) * bevel
+        (0.034 + 0.006 * T.MathUtils.smoothstep(f, 0.68, 0.79) + 0.002 * amp + 0.0006 * sin(i * 0.46)) * bevel
       c.copy(frozen ? ice : baked ? toast : dry)
       if (!frozen) c.lerp(boiled, amp)
       if (pulse > 0 && p.section & (4 >> zone)) {
@@ -606,9 +624,9 @@ function strandRig(parent) {
       }
       for (let j = 0; j < sides; j++) {
         const theta = (j * 2 * PI) / sides
-        const ridge = r * (1 + 0.042 * sin(theta * 7 + f * 0.75))
-        const a = ridge * cos(theta),
-          b = ridge * sin(theta)
+        // Lightly rounded corners along a flat, ribbon-cut strand of wheat.
+        const a = r * cross(cos(theta)),
+          b = r * 0.68 * cross(sin(theta))
         const normalY = -b * sin(tilt)
         coord.setXYZ(
           i * sides + j,

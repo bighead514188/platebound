@@ -5,12 +5,31 @@ import { checkpoints } from '../src/level.js'
 import { Driver } from '../tests/driver.js'
 import { route } from '../tests/route.js'
 
+assert.equal(checkpoints.length, 8, 'The duet must cover all eight save points')
+assert.equal(route.length, checkpoints.length)
 const d = new Driver()
 for (const [i, play] of route.entries()) {
   assert.equal(d.game.cp, i, d.context())
   play(d)
+  assert.equal(d.game.cp, Math.min(i + 1, checkpoints.length - 1), d.context())
 }
 assert.ok(d.game.won, 'Cannot export an incomplete route')
+for (const key of [
+  'ladder',
+  'water',
+  'drain',
+  'belt',
+  'dry',
+  'baked',
+  'cut',
+  'drawer',
+  'ice',
+  'flipL',
+  'flipR',
+  'pass',
+]) {
+  assert.equal(d.game.flags[key], true, 'The demonstration skipped ' + key)
+}
 assert.deepEqual(
   d.visited,
   checkpoints.map((_, i) => i)
@@ -20,6 +39,7 @@ assert.deepEqual(d.failures, [], 'The demo must finish without a fall, a sweep o
 const runs = []
 const encode = ({ x, z, jump, act, skill }) => {
   assert.ok([-1, 0, 1].includes(x) && [-1, 0, 1].includes(z))
+  assert.ok([jump, act, skill].every((v) => typeof v === 'boolean'))
   return (1 + x) | ((1 + z) << 2) | (jump << 4) | (act << 5) | (skill << 6)
 }
 for (const pair of d.log) {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { paddleLoad } from '../src/machinery.js'
+import { createGame, step } from '../src/sim.js'
+import { replay } from '../src/replay.js'
+import { assertNoPuzzleAnswers } from './hud.js'
 import { BREAD, NOODLE, Driver } from './driver.js'
 
 test('a rejected interaction rattles and allows a new attempt without revealing the solution', () => {
@@ -24,6 +27,7 @@ test('the dial responds to load but reaches its limit only on launch', () => {
   assert.equal(d.game.players[BREAD].wet, false)
   const dry = load()
   assert.ok(dry.occupied && !dry.seated)
+  d.use(NOODLE, 'tap')
   d.move(BREAD, 'bowl')
   d.move(BREAD, 'weight')
   assert.ok(load().target > dry.target)
@@ -33,4 +37,20 @@ test('the dial responds to load but reaches its limit only on launch', () => {
   d.until((s) => s.flags.launched)
   assert.equal(load().target, 1)
   assert.ok(load().kick > 0.2)
+})
+
+test('a first journey contains no instructions, objective markers or solutions in shared snapshots', () => {
+  const s = createGame()
+  const visited = new Set([s.cp])
+  for (const input of replay()) {
+    step(s, input)
+    visited.add(s.cp)
+    // This is the same JSON-safe state the room broadcasts. Sound and
+    // animation identifiers are allowed. Copy and task pointers belong off it.
+    const snapshot = JSON.stringify(s)
+    assert.doesNotMatch(snapshot, /"(hint|notice|objective|tip|tag|prompt|solution|waypoint|arrow)"\s*:/i)
+    assertNoPuzzleAnswers(snapshot)
+  }
+  assert.equal(visited.size, 8)
+  assert.ok(s.won)
 })

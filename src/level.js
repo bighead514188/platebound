@@ -1,15 +1,5 @@
-// Y up, -Z forward. All heights describe the walkable top face of the mesh.
-const platform = (id, type, x, w, back, front, y = 0, flag = '') => ({
-  id,
-  type,
-  x,
-  y,
-  z: (front + back) / 2,
-  w,
-  d: back - front,
-  flag,
-})
-const landing = (id, x, y, z, w, d, flag = '') => ({ id, type: id, x, y, z, w, d, flag, inBin: true })
+// Cartesian world coordinates. Each surface specifies the height at the feet.
+const landing = (id, x, y, z, w, d, flag = '') => ({ cp: 0, id, type: id, x, y, z, w, d, flag, inBin: true })
 export const binRadius = 8.6
 export const binClimb = [
   { ...landing('bin', 0, -10.4, 0, 17.2, 17.2), radius: binRadius },
@@ -22,33 +12,75 @@ export const binClimb = [
   landing('crate', -1.6, -1.3, -6.1, 2.85, 2.3, 'ladder'),
 ]
 
+// The workshop is one continuous U-shaped space. cp marks the part of the
+// kitchen a surface belongs to, branch identifies the side of each machine.
+const deck = (cp, id, type, x, z, w, d, y, branch = '', flag = '') => ({
+  cp,
+  id,
+  type,
+  x,
+  z,
+  w,
+  d,
+  y,
+  branch,
+  flag,
+})
+export const boiler = { x: 0, z: -32.4, radius: 4.48 }
+const round = (id, type, x, z, radius, y, branch) => ({
+  ...deck(6, id, type, x, z, radius * 2, radius * 2, y, branch),
+  radius,
+  custom: true,
+})
 export const platforms = [
   ...binClimb,
-  platform('chop', 'wood', 0, 12, -8, -17.5),
-  platform('spoon', 'bridge', -2.5, 3.5, -17.5, -23.5, 0.75, 'drain'),
-  platform('press', 'steel', 0, 12, -23.5, -35.5, 1.5),
-  platform('kiln', 'oven', 0, 12, -35.5, -47.5, -0.8),
-  platform('board', 'wood', 0, 12, -47.5, -55.5, 0.4),
-  platform('drawer', 'drawer', 2.55, 4.6, -55.5, -61, 1.6, 'drawer'),
-  platform('cooler', 'ice', 0, 12, -61, -68, 2.8),
-  platform('ice1', 'ice', -2.55, 4, -69.2, -71.95, 1.5, 'ice'),
-  platform('ice2', 'ice', 2.55, 4, -74.45, -76.8, 0.3, 'ice'),
-  platform('grill', 'steel', 0, 12, -78, -91),
-  platform('service', 'wood', 0, 12, -91, -102),
-  { ...platform('plates', 'plates', 0, 8.14, -92.93, -101.07, 1.2), radius: 4.07 },
+  deck(1, 'chop', 'wood', 0, -12.75, 12, 9.5, 0),
+  deck(1, 'spoon', 'bridge', -2.5, -20.5, 3.5, 6, 0.75, '', 'drain'),
+
+  // Pressure lifts the east run. The crank catches both runs mechanically.
+  deck(2, 'press', 'steel', 0, -25.25, 18, 3.5, 1.5),
+  deck(2, 'sump', 'steel', -7, -30, 4, 6, 0.75, 'west'),
+  deck(2, 'stove', 'steel', 7, -30, 4, 6, 2.5, 'east'),
+  deck(2, 'steamBridge', 'bridge', 7, -35.5, 3.7, 5, 3.5, 'east', 'pressure'),
+  deck(2, 'counterBridge', 'bridge', -7, -35.5, 3.7, 5, 1.45, 'west', 'belt'),
+  deck(2, 'westBank', 'steel', -6.5, -41, 5, 6, 2.2, 'west'),
+  deck(2, 'eastBank', 'steel', 6.5, -41, 5, 6, 3.15, 'east'),
+  deck(2, 'mill', 'steel', 0, -41, 8, 6, 3.15),
+  deck(3, 'kiln', 'oven', 15.5, -42, 13, 10, 1.7),
+
+  // A high cutting balcony wraps around a lower simmering courtyard.
+  deck(4, 'board', 'wood', 24.5, -42, 5, 6, 2.7),
+  deck(4, 'carver', 'wood', 24.5, -48, 5, 6, 3.8, 'north'),
+  deck(4, 'shelf', 'steel', 29.5, -48, 5, 6, 4.9, 'north'),
+  deck(4, 'clamp', 'wood', 34.5, -46, 5, 6, 5.95, 'north'),
+  deck(4, 'lowBoard', 'wood', 24.5, -35, 5, 8, 1.65, 'south'),
+  deck(4, 'simmer', 'steel', 29.5, -36, 5, 6, 2.55, 'south'),
+  deck(4, 'pull', 'wood', 34.5, -38, 5, 8, 3.5, 'south'),
+  deck(4, 'drawer', 'drawer', 32, -31.5, 5, 5, 4.6, '', 'drawer'),
+
+  deck(5, 'cooler', 'ice', 32, -26, 12, 6, 5.6),
+  deck(5, 'ice1', 'ice', 29.6, -20.4, 4.4, 3.2, 4.3, 'west', 'ice'),
+  deck(5, 'ice2', 'ice', 34.4, -15.15, 4.4, 2.8, 2.8, 'east', 'ice'),
+  deck(6, 'grill', 'steel', 32, -6, 12, 12, 0),
+  round('panL', 'skillet', 24.6, -9.6, 1.85, 1.1, 'west'),
+  round('panR', 'skillet', 39.4, -5.45, 1.85, 1.1, 'east'),
+  round('dishL', 'stack', 28.1, -1.08, 1.3, 1.45, 'west'),
+  round('dishR', 'stack', 35.9, -1.08, 1.3, 1.45, 'east'),
+  deck(7, 'service', 'wood', 32, 6, 12, 12, 0),
+  { ...deck(7, 'plates', 'plates', 32, 6, 8.14, 8.14, 1.2), radius: 4.07 },
 ]
 export const surfaces = Object.fromEntries(platforms.map((q) => [q.id, q]))
 
-const cp = (z, title, surface) => ({ x: 0, y: surfaces[surface].y, z, title })
+const cp = (x, z, title, surface, yaw) => ({ x, y: surfaces[surface].y, z, title, surface, yaw })
 export const checkpoints = [
-  cp(5.5, '垃圾桶底', 'bin'),
-  cp(-9.5, '案台边缘', 'chop'),
-  cp(-25, '蒸汽台', 'press'),
-  cp(-37, '烤炉', 'kiln'),
-  cp(-49, '备菜区', 'board'),
-  cp(-62.5, '冷藏架', 'cooler'),
-  cp(-79.5, '忙碌的后厨', 'grill'),
-  cp(-92.5, '重返餐盘', 'service'),
+  cp(0, 5.5, '垃圾桶底', 'bin', Math.PI),
+  cp(0, -9.5, '案台边缘', 'chop', Math.PI),
+  cp(0, -25, '蒸汽台', 'press', Math.PI),
+  cp(10.8, -42, '烤炉', 'kiln', Math.PI / 2),
+  cp(24, -42, '备菜区', 'board', Math.PI / 2),
+  cp(32, -27.6, '冷藏架', 'cooler', 0),
+  cp(32, -10.85, '忙碌的后厨', 'grill', 0),
+  cp(32, 1.05, '重返餐盘', 'service', 0),
 ]
 
 const spot = (id, type, x, z, role, label, surface, r = 1.45) => ({
@@ -59,34 +91,49 @@ const spot = (id, type, x, z, role, label, surface, r = 1.45) => ({
   z,
   role,
   label,
+  surface,
   r,
+  cp: surfaces[surface].cp,
+  branch: surfaces[surface].branch || '',
 })
-
 export const stations = [
   spot('slot', 'slot', -2.6, 3, 0, '卡扣', 'bin'),
   spot('fork', 'fork', 2.6, 3, 1, '餐叉', 'bin'),
   spot('socket', 'socket', 1.5, -2.05, 0, '卡槽', 'tray', 0.98),
   spot('pin', 'pin', 3.8, -2.05, 1, '插销', 'tray', 0.98),
+  spot('tap', 'tap', 3, -12, 1, '阀门', 'chop'),
   spot('bowl', 'water', -3, -12, 0, '水碗', 'chop'),
   spot('weight', 'weight', -2.5, -15.5, 0, '锅铲', 'chop'),
   spot('launch', 'launch', 2.5, -15.5, 1, '锅铲前端', 'chop'),
   spot('pot', 'pot', 2.5, -20.5, 1, '锅底', 'chop', 1.9),
-  spot('fire', 'fire', 2.5, -27.8, 1, '火焰', 'press'),
-  spot('steam', 'steam', -0.65, -27.8, 1, '蒸汽', 'press', 1.25),
-  spot('rollers', 'rollers', -2.5, -32, 0, '滚轮', 'press'),
-  spot('crank', 'crank', 2.5, -32, 1, '摇柄', 'press'),
-  spot('spray', 'water', -4.8, -37.9, 0, '冷水喷头', 'kiln', 1.12),
-  spot('ovenL', 'oven', -2, -41.5, 0, '左侧烤道', 'kiln', 1.65),
-  spot('ovenR', 'oven', 2, -41.5, 1, '右侧烤道', 'kiln', 1.65),
-  spot('knife', 'knife', -2.5, -52.5, 0, '切刀', 'board'),
-  spot('boil', 'steam', 2.5, -51.6, 1, '小锅', 'board'),
-  spot('handle', 'handle', 1, -54.25, 1, '抽屉', 'board', 1.2),
-  spot('freezeL', 'freeze', -2.5, -65.5, 0, '左侧冷气', 'cooler'),
-  spot('freezeR', 'freeze', 2.5, -65.5, 1, '右侧冷气', 'cooler'),
-  spot('plateL', 'plate', -1.3, -97, 0, '瓷盘', 'plates', 1.7),
-  spot('plateR', 'plate', 1.3, -97, 1, '瓷盘', 'plates', 1.7),
+
+  spot('ballast', 'ballast', -7, -30, 0, '配重', 'sump', 1.55),
+  spot('steam', 'steam', 7, -28.45, 1, '蒸汽', 'stove', 1.25),
+  spot('fire', 'fire', 7, -31.5, 1, '火焰', 'stove', 1.25),
+  spot('rollers', 'rollers', -2.5, -41, 0, '滚轮', 'mill'),
+  spot('crank', 'crank', 2.5, -41, 1, '摇柄', 'mill'),
+
+  spot('spray', 'water', 10.9, -46, 0, '冷水喷头', 'kiln', 0.95),
+  spot('feedL', 'feed', 12.4, -44, 0, '北风箱', 'kiln', 1.28),
+  spot('feedR', 'feed', 12.4, -40, 1, '南风箱', 'kiln', 1.28),
+  spot('ovenL', 'oven', 16, -44, 0, '北侧烤道', 'kiln', 1.65),
+  spot('ovenR', 'oven', 16, -40, 1, '南侧烤道', 'kiln', 1.65),
+  spot('knife', 'knife', 24.5, -48, 0, '切刀', 'carver'),
+  spot('latch', 'latch', 34.5, -46, 0, '安全锁', 'clamp'),
+  spot('dryer', 'fire', 24.5, -35, 1, '烘干盘', 'lowBoard'),
+  spot('boil', 'steam', 29.5, -36, 1, '小锅', 'simmer'),
+  spot('handle', 'handle', 33.6, -35.5, 1, '抽屉', 'pull', 1.35),
+  spot('freezeL', 'freeze', 29.5, -25.5, 0, '西侧冷气', 'cooler'),
+  spot('freezeR', 'freeze', 34.5, -25.5, 1, '东侧冷气', 'cooler'),
+  spot('panL', 'skillet', 24.6, -9.6, 0, '西侧煎锅', 'panL', 1.7),
+  spot('panR', 'skillet', 39.4, -5.45, 1, '东侧煎锅', 'panR', 1.7),
+  spot('plateL', 'plate', 30.7, 6, 0, '瓷盘', 'plates', 1.7),
+  spot('plateR', 'plate', 33.3, 6, 1, '瓷盘', 'plates', 1.7),
 ]
 export const spots = Object.fromEntries(stations.map((s) => [s.id, s]))
 
-export const boundaries = [-8, -23.5, -35.5, -47.5, -61, -78, -91]
-export const sweeps = [-83, -87.6]
+export const boundaries = [-8, -23.5, 9, 22, -29, -12, 0]
+export const sweeps = [-7.7, -3.6]
+// Brush centres travel from x=27.6 to x=36.4. The offset steel end of each
+// handle sits 1.6 units under the outside bristles as they approach the rim.
+export const handles = [26.42, 37.58]

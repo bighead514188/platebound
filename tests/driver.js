@@ -14,6 +14,7 @@ export class Driver {
     this.log = []
     this.visited = [cp]
     this.landings = [[], []]
+    this.launches = [[], []]
     this.failures = []
   }
 
@@ -31,14 +32,18 @@ export class Driver {
     ]
     const s = this.game
     const airborne = s.players.map((p) => !p.ground)
+    const inFlight = s.players.map((p) => !!p.flight)
     const previousEvent = s.event
     step(s, pair, 1 / 60)
     if (previousEvent !== s.event && ['caught', 'fall', 'hot'].includes(s.sound)) {
       this.failures.push({ cp: s.cp, frame: this.log.length, event: s.sound })
     }
     s.players.forEach((p, role) => {
+      if (p.flight && !inFlight[role]) {
+        this.launches[role].push({ cp: s.cp, kind: p.flight.kind, broomX: s.chefs[role] })
+      }
       if (airborne[role] && p.ground) {
-        this.landings[role].push({ cp: s.cp, x: p.x, y: p.y, z: p.z })
+        this.landings[role].push({ cp: s.cp, floor: p.floor, x: p.x, y: p.y, z: p.z })
       }
     })
     this.log.push(pair)

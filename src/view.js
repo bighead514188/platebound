@@ -1,3 +1,4 @@
+import { createWorkshop } from './workshop.js'
 import { createMachinery } from './machinery.js'
 import { createPantry } from './pantry.js'
 import { makeLens } from './lens.js'
@@ -8,7 +9,7 @@ import { createKitchen } from './kitchen.js'
 import { createIntro } from './intro.js'
 import { createFinale } from './finale.js'
 import { createCounters } from './counters.js'
-import { platforms, surfaces } from './level.js'
+import { platforms, surfaces, spots, checkpoints } from './level.js'
 import { createBin } from './bin.js'
 import { createAtmosphere } from './atmosphere.js'
 
@@ -33,7 +34,7 @@ function buildPlayer(scene, i, texture) {
     new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false })
   )
   drop.rotation.x = -Math.PI / 2
-  const cam = new T.PerspectiveCamera(53, 1, 0.065, 64)
+  const cam = new T.PerspectiveCamera(53, 1, 0.065, 100)
   scene.add(actor.root, drop)
   return { actor, cam, drop, look: V(0, 0, 0), follow: V(0, 0, 0) }
 }
@@ -46,12 +47,25 @@ function footLevel(s, p) {
     if (Math.abs(q.x - p.x) < q.w * 0.5 + 0.06 && Math.abs(q.z - p.z) < q.d * 0.5 + 0.12 && q.y <= p.y + 0.06)
       y = Math.max(q.y, y)
   }
-  if (Math.hypot(p.x - 2.5, p.z + 20.5) < 1.94) y = 0.32
-  if (Math.hypot(p.x + 3, p.z + 12) < 1.3) y = 0.32
-  if (Math.hypot(p.x - 2.5, p.z + 51.6) < 1.08) y = surfaces.board.y + 0.282
-  if (Math.hypot(p.x + 2.5, p.z + 52.5) < 1.08) y = surfaces.board.y + 0.143
-  if (Math.hypot(p.x, p.z + 97) < 3.5) y = surfaces.plates.y + 0.075
-  if (Math.hypot(Math.abs(p.x) - 2.5, p.z + 65.5) < 1.15) y = surfaces.cooler.y + 0.16
+  for (const [id, r, h] of [
+    ['pot', 1.94, 0.32],
+    ['bowl', 1.3, 0.31],
+    ['boil', 1.08, 0.28],
+    ['knife', 1.08, 0.14],
+    ['freezeL', 1.15, 0.16],
+    ['freezeR', 1.15, 0.16],
+    ['ballast', 1.49, 0.14],
+    ['latch', 1.1, 0.11],
+    ['feedL', 1.1, 0.1],
+    ['feedR', 1.1, 0.1],
+    ['dryer', 1.09, 0.14],
+    ['steam', 1.09, 0.14],
+    ['fire', 1.09, 0.14],
+  ]) {
+    const q = spots[id]
+    if (Math.hypot(p.x - q.x, p.z - q.z) < r) y = q.y + h
+  }
+  if (Math.hypot(p.x - surfaces.plates.x, p.z - surfaces.plates.z) < 3.5) y = surfaces.plates.y + 0.075
   if (Math.abs(p.x) < 3.6 && Math.abs(p.z + 15.5) < 0.84) y = 0.27
   return y
 }
@@ -104,6 +118,7 @@ export function createView(canvas, quality, touch = false) {
   scene.add(set)
   const kitchen = createKitchen(set)
   const counters = createCounters(set)
+  const workshop = createWorkshop(set)
   const machinery = createMachinery(set),
     pantry = createPantry(set)
   const bin = createBin(scene)
@@ -113,7 +128,26 @@ export function createView(canvas, quality, touch = false) {
   const finale = createFinale(finaleRoot)
   const shadow = shadowTexture()
   const players = [0, 1].map((i) => buildPlayer(scene, i, shadow))
-  const movie = new T.PerspectiveCamera(44, 1, 0.065, 75)
+  // Only the bird's-eye lens uses these coloured locators. They mark
+  // the two actors, so the camera never gives away a puzzle destination.
+  const locators = [0xf17451, 0x43e0cf].map((color) => {
+    const circle = new T.Mesh(
+      new T.RingGeometry(0.61, 0.734, 40),
+      new T.MeshBasicMaterial({
+        color,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        toneMapped: false,
+      })
+    )
+    circle.rotation.x = -Math.PI / 2
+    circle.renderOrder = 20
+    circle.visible = false
+    scene.add(circle)
+    return circle
+  })
+  const movie = new T.PerspectiveCamera(44, 1, 0.065, 135)
   const intro = createIntro(
     scene,
     players.map((r) => r.actor)
@@ -154,30 +188,99 @@ export function createView(canvas, quality, touch = false) {
   }
   setQuality(quality)
   addEventListener('resize', resize)
-  // Drag the free area of either view to inspect a ledge, then ease back to
-  // the normal direction. Neither player can move their partner's camera.
+  // Each viewport owns its own orbit. Replays and the server see only
+  // world-space input and never depend on either player's camera angle.
   const drags = new Map()
-  for (const r of players) r.peek = { x: 0, y: 0 }
+  const quarter = Math.PI / 2
+  const shortest = (a) => Math.atan2(Math.sin(a), Math.cos(a))
+  for (const r of players)
+    Object.assign(r, { orbit: 0, target: 0, tilt: 0, wide: 0, overhead: false, cp: -1, peek: { x: 0, y: 0 } })
+  function turn(i, step) {
+    const r = players[i]
+    if (r.cp <= 0) return
+    if (!step) r.overhead = !r.overhead
+    else r.target = quarter * (Math.round(r.target / quarter) + step)
+  }
+  function orientation(i) {
+    const { orbit, overhead } = players[i]
+    return { yaw: orbit, overhead }
+  }
+  function orient(i, input) {
+    const { x, z } = input,
+      a = players[i].orbit,
+      c = Math.cos(a),
+      s = Math.sin(a)
+    input.x = x * c + z * s
+    input.z = z * c - x * s
+    return input
+  }
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || document.querySelector('#hud')?.hidden) return
     const i = stacked ? Number(e.clientY >= height / 2) : Number(e.clientX >= width / 2)
     const r = players[i]
-    drags.set(e.pointerId, { r, x: e.clientX, y: e.clientY })
+    drags.set(e.pointerId, { r, x: e.clientX, y: e.clientY, start: r.target, tilt: r.tilt })
     canvas.setPointerCapture(e.pointerId)
     r.peek.held = true
   })
   canvas.addEventListener('pointermove', (e) => {
     const d = drags.get(e.pointerId)
     if (!d) return
-    const v = d.r.peek
-    v.x = clamp(((d.x - e.clientX) * 12) / (stacked ? width : width / 2), -4, 4)
-    v.y = clamp(((e.clientY - d.y) * 8) / (stacked ? height / 2 : height), -2.2, 3.1)
+    const { r } = d
+    const dx = (e.clientX - d.x) / (stacked ? width : width / 2),
+      dy = (e.clientY - d.y) / (stacked ? height / 2 : height)
+    if (r.cp === 0) {
+      r.peek.x = clamp(-dx * 12, -4, 4)
+      r.peek.y = clamp(dy * 8, -2.2, 3.1)
+    } else {
+      r.target = d.start + dx * 4.4
+      r.tilt = clamp(d.tilt - dy * 7, -1.65, 3)
+    }
   })
   canvas.addEventListener('lostpointercapture', (e) => {
     const d = drags.get(e.pointerId)
-    if (d) d.r.peek.held = false
+    if (!d) return
+    const r = d.r
+    r.peek.held = false
+    const aligned = quarter * Math.round(r.target / quarter)
+    if (Math.abs(aligned - r.target) < 0.19) r.target = aligned
     drags.delete(e.pointerId)
   })
+
+  // Clip foreground architecture independently for each half of the screen.
+  // Hide a raised deck only if the ray from the actor actually crosses it.
+  const blockers = [],
+    hidden = []
+  scene.traverse((node) => {
+    const { overhead, obstacle, deck } = node.userData
+    if (overhead || obstacle || deck) blockers.push({ node, overhead, obstacle, deck })
+  })
+  function sightline(camera, p, wide = false) {
+    const dx = camera.position.x - p.x,
+      dz = camera.position.z - p.z
+    const base = p.y + 0.055,
+      rise = camera.position.y - base
+    for (const { node, overhead, obstacle: o, deck: q } of blockers) {
+      if (!node.visible) continue
+      let hide =
+        overhead &&
+        (wide || (node.userData.rack && camera.position.y > 7 && Math.abs(camera.position.z + 20.4) < 6))
+      if (!hide && o) {
+        const u = clamp(((o.x - p.x) * dx + (o.z - p.z) * dz) / (dx * dx + dz * dz + 0.001), 0.025, 1)
+        hide = base + u * rise < o.y + 0.36 && Math.hypot(o.x - p.x - u * dx, o.z - p.z - u * dz) < o.r + 0.32
+      }
+      if (!hide && q && q.y > base && rise > 0) {
+        const u = clamp((q.y - base) / rise, 0, 1)
+        hide = Math.abs(p.x + dx * u - q.x) < q.w / 2 + 0.1 && Math.abs(p.z + dz * u - q.z) < q.d / 2 + 0.1
+      }
+      if (hide) {
+        hidden.push(node)
+        node.visible = false
+      }
+    }
+  }
+  function restore() {
+    while (hidden.length) hidden.pop().visible = true
+  }
   function track(r, p, i, s, t, dt, snap) {
     const { actor, drop, cam, look, follow, peek } = r
     const ground = footLevel(s, p)
@@ -194,30 +297,85 @@ export function createView(canvas, quality, touch = false) {
     const desired = V(p.x, cameraY, p.z)
     if (follow.distanceTo(desired) > 7) follow.copy(desired)
     else follow.lerp(desired, a)
-    const z = follow.z
-    const inset = clamp((5 - Math.abs(p.x)) * 0.9, 0, 1)
-    const climbing = s.cp === 0 && p.y < -0.45
-    const viewAngle = r.baseFov + (climbing ? 8 : 0)
-    if (Math.abs(cam.fov - viewAngle) > 0.01) {
-      cam.fov = snap ? viewAngle : T.MathUtils.lerp(cam.fov, viewAngle, a)
+    const climbing = s.cp === 0
+    if (r.cp !== s.cp || snap) {
+      r.target = checkpoints[s.cp].yaw - Math.PI
+      r.cp = s.cp
+      r.tilt = 0
+      r.overhead = false
+      if (snap || climbing) {
+        r.orbit = r.target
+        r.wide = 0
+      }
+    }
+    r.orbit += shortest(r.target - r.orbit) * (1 - Math.exp(-dt * (peek.held ? 19 : 7.3)))
+    r.wide += ((r.overhead ? 1 : 0) - r.wide) * (1 - Math.exp(-dt * 6.8))
+    const angle = r.baseFov + (climbing && p.y < -0.45 ? 8 : 0)
+    if (Math.abs(cam.fov - angle) > 0.01) {
+      cam.fov = snap ? angle : T.MathUtils.lerp(cam.fov, angle, a)
       cam.updateProjectionMatrix()
     }
-    const focusX = follow.x * (climbing ? 0.66 : 0.78) + clamp(p.vx * 0.115, -0.53, 0.53)
-    if (!peek.held) {
-      peek.x *= Math.exp(-dt * 5)
-      peek.y *= Math.exp(-dt * 5)
+    const mix = (x, y) => T.MathUtils.lerp(x, y, r.wide)
+    let looking
+    if (climbing) {
+      if (!peek.held) {
+        peek.x *= Math.exp(-dt * 5)
+        peek.y *= Math.exp(-dt * 5)
+      }
+      cam.position.set(
+        follow.x * (0.98 + clamp((5 - Math.abs(p.x)) * 0.9, 0, 1) * 0.08),
+        follow.y + 3.54,
+        follow.z + (cam.aspect < 0.6 ? 7 : 5.25)
+      )
+      looking = V(
+        follow.x * 0.66 + clamp(p.vx * 0.115, -0.53, 0.53) + peek.x,
+        follow.y + 0.91 + peek.y,
+        follow.z - 1.58
+      )
+    } else {
+      const room = s.cp === 2 || s.cp === 4 || s.cp === 6
+      const entry =
+        s.cp === 6
+          ? (1 - T.MathUtils.smoothstep(Math.abs(p.x - 32), 2.8, 6)) * (1 - T.MathUtils.smoothstep(p.z, -8, -4))
+          : s.cp === 2
+            ? (1 - T.MathUtils.smoothstep(Math.abs(p.x), 1, 6)) * (1 - T.MathUtils.smoothstep(-p.z, 26, 29))
+            : s.cp === 4
+              ? (1 - T.MathUtils.smoothstep(Math.abs(p.z + 42), 1.5, 5.5)) *
+                (1 - T.MathUtils.smoothstep(p.x, 25, 28))
+              : 0
+      const dist = mix((cam.aspect < 0.6 ? 7 : 5.48) + entry * (s.cp === 6 ? 3.36 : 1.85), 6.35)
+      const rise = mix(
+        (p.flight ? 5.5 : room ? 5.25 + entry * (s.cp === 6 ? 4.03 : 2.34) : s.cp === 5 ? 6.3 : 4.05) + r.tilt,
+        Math.min(25, 20.5 / Math.min(1, cam.aspect + 0.03))
+      )
+      const sx = Math.sin(r.orbit),
+        sz = Math.cos(r.orbit)
+      const ahead = mix(1.82 + entry * 1.06, 0)
+      // Pan toward the middle of the local courtyard when inspecting it.
+      const pivot =
+        s.cp === 2
+          ? [0, -33]
+          : s.cp === 4
+            ? [29.5, -41.4]
+            : s.cp === 5
+              ? [32, -20.9]
+              : s.cp === 6
+                ? [32, -6]
+                : s.cp === 1
+                  ? [0, -16.2]
+                  : [follow.x, follow.z]
+      const cx =
+          follow.x +
+          mix(s.cp === 6 ? entry * (i ? 1 : -1) * 0.91 : 0, clamp(0.77 * (pivot[0] - follow.x), -6.4, 6.4)),
+        cz = follow.z + mix(0, clamp(0.77 * (pivot[1] - follow.z), -6.4, 6.4))
+      cam.position.set(cx + sx * dist, follow.y + rise, cz + sz * dist)
+      looking = V(
+        cx - sx * ahead + clamp(p.vx * 0.12, -0.6, 0.6),
+        follow.y + mix(0.8, 0),
+        cz - sz * ahead + clamp(p.vz * 0.12, -0.6, 0.6)
+      )
     }
-    const isIce = z < -65 && z > -79
-    const distance = cam.aspect < 0.6 ? 7 : 5.25
-    const slope = T.MathUtils.smoothstep(-z, 30, 35) * (1 - T.MathUtils.smoothstep(-z, 37, 40))
-    const raise = isIce ? 5.6 : p.flight ? 5.14 : climbing ? 3.54 : 3.45 + slope * 1.53
-    cam.position.set(follow.x * (0.98 + inset * 0.08), follow.y + raise, z + distance)
-    const looking = V(
-      focusX + peek.x,
-      follow.y + (climbing ? 0.91 : 0.74) + peek.y,
-      z - (isIce ? 2.75 : climbing ? 1.58 : 2.28)
-    )
-    look.lerp(looking, snap ? 1 : 1 - Math.exp(-dt * 13))
+    look.lerp(looking, snap ? 1 : 1 - Math.exp(-dt * 15))
     cam.lookAt(look)
     cam.updateMatrixWorld()
   }
@@ -231,18 +389,20 @@ export function createView(canvas, quality, touch = false) {
     const bottom = !movieMode && s.players.every((p) => p.y < -5.6)
     set.visible = !bottom
     if (set.visible) {
-      kitchen(t)
+      kitchen(t, s)
       counters(s, t)
+      workshop(s, t)
       pantry(s, t)
       machinery(s, t)
     }
     bin(s, t, movieMode)
     const center = movieMode ? -4 : (s.players[0].z + s.players[1].z) * 0.5
+    pane.position.x = movieMode ? 0 : (s.players[0].x + s.players[1].x) * 0.5
     pane.position.z = Math.round(center / 10.6) * 10.6
     lighting(s, t, introTime, center)
     pane.visible = !bottom
     renderer.shadowMap.needsUpdate = true
-    finaleRoot.visible = !movieMode && center < -5
+    finaleRoot.visible = !movieMode && !bottom && s.cp >= 1
     if (finaleRoot.visible) finale(s, t)
     if (movieMode || s.won || vista !== null) {
       movie.zoom = vista !== null ? 1 - 0.275 * T.MathUtils.smootherstep(vista, 0, 1) : 1
@@ -252,9 +412,11 @@ export function createView(canvas, quality, touch = false) {
       for (let i = 0; i < 2; i++) track(players[i], s.players[i], i, s, t, dt, true)
       const u = T.MathUtils.smootherstep(vista, 0, 1)
       const tall = height > width
-      movie.position.set(-2.8 + 9.25 * u, 1.34 + 6.28 * u, (tall ? 1.75 : -2.71) + 2.33 * u)
-      movie.lookAt(0, 1.66 + 0.35 * u, -11.1 - u * 9)
-      capture(scene, movie, 0, width, height, mode !== 'fast', 12 + u * 9)
+      movie.position.set(-2.8 - 4.1 * u, 1.34 + 13.6 * u, (tall ? 1.75 : -2.71) + 3.33 * u)
+      movie.lookAt(9 * u, 1.66 + 0.35 * u, -11.1 - u * 12)
+      sightline(movie, s.players[0], u > 0.52)
+      capture(scene, movie, 0, width, height, mode !== 'fast', 12 + u * 18)
+      restore()
       return ''
     }
     if (movieMode || s.won) {
@@ -275,15 +437,19 @@ export function createView(canvas, quality, touch = false) {
       } else {
         for (const [i, r] of players.entries()) {
           r.actor.root.position.set(
-            i ? 1 : -1,
+            surfaces.plates.x + (i ? 1 : -1),
             surfaces.plates.y + 0.23 + 0.15 * Math.abs(Math.sin(4 * t + i)),
-            -97
+            surfaces.plates.z
           )
-          r.actor.root.rotation.set(0, i ? -0.24 : 0.24, 0)
+          r.actor.root.rotation.set(0, Math.PI + (i ? 0.24 : -0.24), 0)
           r.actor.update({ ...s.players[i], hard: '', form: 'normal', ground: false }, t)
         }
-        movie.position.set(Math.sin(0.6 * t) * 1.6, 3.1 + surfaces.plates.y, -90.2)
-        movie.lookAt(0, 1.48 + surfaces.plates.y, -97)
+        movie.position.set(
+          surfaces.plates.x + Math.sin(0.6 * t) * 1.6,
+          3.1 + surfaces.plates.y,
+          surfaces.plates.z - 6.8
+        )
+        movie.lookAt(surfaces.plates.x, 1.48 + surfaces.plates.y, surfaces.plates.z)
       }
       capture(
         scene,
@@ -318,10 +484,27 @@ export function createView(canvas, quality, touch = false) {
       const h = stacked && i ? Math.floor(height / 2) : height - y
       // A descending player can be below their partner's feet. Cut away
       // only the platforms behind this camera's subject for this one draw.
-      counters.sightline(s.players[i])
-      capture(scene, players[i].cam, x, w, h, mode !== 'fast' && rate > 0.7, 8.4, y)
-      counters.sightline(null)
+      const r = players[i]
+      if (r.wide > 0.34)
+        locators.forEach((circle, index) => {
+          circle.visible = true
+          circle.position.copy(players[index].actor.root.position)
+          circle.material.opacity = 0.95 * r.wide
+        })
+      sightline(r.cam, s.players[i], r.wide > 0.15)
+      capture(
+        scene,
+        players[i].cam,
+        x,
+        w,
+        h,
+        mode !== 'fast' && rate > 0.7,
+        r.cam.position.distanceTo(r.look),
+        y
+      )
+      for (const circle of locators) circle.visible = false
+      restore()
     }
   }
-  return { render, setQuality }
+  return { render, setQuality, turn, orient, orientation }
 }
