@@ -11,7 +11,8 @@ const result = await build({
   build: {
     write: false,
     minify: 'esbuild',
-    chunkSizeWarningLimit: 720,
+    // This edition intentionally inlines the engine and all game data.
+    chunkSizeWarningLimit: 960,
     lib: { entry: 'src/main.js', name: 'Platebound', formats: ['iife'] },
     rollupOptions: { output: { inlineDynamicImports: true } },
   },

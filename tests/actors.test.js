@@ -78,3 +78,26 @@ test('the opening keeps both heroes in frame and lands them at the gameplay spaw
   assert.equal(play(-1, camera), '')
   assert.ok(actors.every((a) => a.root.visible))
 })
+
+test('phone cameras keep both actors in shot and the side shelves outside the camera path', () => {
+  const actors = [0, 1].map(createActor)
+  const play = createIntro(new Scene(), actors)
+  for (const aspect of [9 / 21, 390 / 844, 3 / 4, 844 / 390]) {
+    const camera = new PerspectiveCamera(aspect < 1 ? 64 : 44, aspect, 0.065, 75)
+    for (let frame = 0; frame <= 140; frame++) {
+      const t = frame / 10
+      play(t, camera)
+      camera.updateMatrixWorld()
+      const context = 'aspect ' + aspect + ' at ' + t + ' seconds'
+      assert.ok(Math.abs(camera.position.x) < 8.03, 'Camera beyond worktop, ' + context)
+      assert.ok(camera.position.y < 15.8, 'Camera beyond ceiling, ' + context)
+      for (const [i, { root }] of actors.entries()) {
+        const p = root.localToWorld(new Vector3(0, i ? 1.15 : 0.7, 0)).project(camera)
+        assert.ok(
+          p.toArray().every((v) => Math.abs(v) <= 1),
+          'Outside camera, ' + context + ' ' + p.toArray()
+        )
+      }
+    }
+  }
+})

@@ -1,6 +1,6 @@
 // Deterministic simulation shared between offline split-screen and the room server.
 // Only JSON-safe values enter the state, so a snapshot never depends on a renderer.
-import { platforms, checkpoints, spots, boundaries, sweeps } from './level.js'
+import { platforms, binRadius, surfaces, checkpoints, spots, boundaries, sweeps } from './level.js'
 
 const { abs, min, max, hypot, PI, sin } = Math
 const clamp = (x, lo, hi) => min(hi, max(lo, x))
@@ -25,11 +25,20 @@ function stand(p, x, y, z) {
     jumped: false,
   })
 }
+function surfaceAt(s, p) {
+  return platforms.find((q) => (!q.flag || s.flags[q.flag]) && q.y === p.y && contains(q, p.x, p.z, 0.08))
+}
 function spawn(s, role) {
   const overBridge = role === 1 && s.cp === 1 && s.flags.drain
   const p = s.players[role],
     c = checkpoints[overBridge ? 2 : s.cp]
-  stand(p, c.x + shift(role), c.y, c.z)
+  if (s.cp === 0 && p.mid) {
+    const tray = surfaces.tray
+    stand(p, tray.x + shift(role) * 0.72, tray.y, tray.z)
+  } else {
+    stand(p, c.x + shift(role), c.y, c.z)
+  }
+  p.floor = surfaceAt(s, p)?.id ?? ''
   p.yaw = Math.PI
 }
 
@@ -38,6 +47,8 @@ function completed(cp) {
     slot: cp > 0,
     fork: cp > 0,
     open: cp > 0,
+    socket: cp > 0,
+    ladder: cp > 0,
     launched: cp > 1,
     drain: cp > 1,
     belt: cp > 2,
@@ -67,6 +78,7 @@ export function createGame(cp = 0) {
   for (let role = 0; role < 2; role++) {
     const bread = role === 0
     const p = {
+      mid: cp > 0,
       wet: bread && cp === 2,
       hard: cp > 5 ? 'frozen' : cp === 4 || (cp === 5 && bread) ? 'baked' : '',
       form: bread && cp === 5 ? 'cut' : 'normal',
@@ -74,8 +86,6 @@ export function createGame(cp = 0) {
       section: 1,
       action: '',
       actionTime: 0,
-      notice: '',
-      noticeTime: 0,
       held: 0,
     }
     s.players.push(p)
@@ -98,14 +108,12 @@ function clocks(s) {
   s.chefs[0] = 4.4 * sin((s.time * PI) / 2.6)
   s.chefs[1] = -4.4 * sin((s.time * PI) / 2.2 + 0.7)
 }
-function cue(s, sound, p, message = '') {
+function cue(s, sound, p) {
   s.sound = sound
   s.event++
   if (p) {
     p.action = sound
     p.actionTime = 0.4
-    p.notice = message
-    p.noticeTime = message ? 1.35 : 0
   }
 }
 function near(p, id) {
@@ -126,7 +134,31 @@ function skill(s, role) {
 function fall(s, role, why) {
   const p = s.players[role]
   spawn(s, role)
-  cue(s, why, p, why === 'caught' ? '被扫回来了！' : '回到了落脚点')
+  cue(s, why, p)
+}
+
+function contains(q, x, z, margin = 0) {
+  if (q.radius) return hypot(x - q.x, z - q.z) <= q.radius + margin
+  return abs(x - q.x) <= q.w / 2 + margin && abs(z - q.z) <= q.d / 2 + margin
+}
+
+// Keep feet out of the riser until they clear it. Resolve only the entering
+// axis so that a player can slide along an edge and line up for a jump.
+function ledges(s, p, oldX, oldY, oldZ) {
+  for (const q of platforms) {
+    if (q.flag && !s.flags[q.flag]) continue
+    if (q.y <= max(oldY, p.y) || q.y > oldY + 1.75) continue
+    if (!contains(q, p.x, p.z, 0.16) || contains(q, oldX, oldZ, 0.159)) continue
+    if (q.radius) {
+      const factor = (q.radius + 0.16) / max(0.001, hypot(p.x - q.x, p.z - q.z))
+      p.x = q.x + factor * (p.x - q.x)
+      p.z = q.z + factor * (p.z - q.z)
+    } else if (abs(oldZ - q.z) >= q.d / 2 + 0.159) {
+      p.z = q.z + Math.sign(oldZ - q.z) * (q.d / 2 + 0.16)
+    } else {
+      p.x = q.x + Math.sign(oldX - q.x) * (q.w / 2 + 0.16)
+    }
+  }
 }
 
 function move(s, role, i, dt) {
@@ -153,39 +185,52 @@ function move(s, role, i, dt) {
     p.jumped = true
     cue(s, 'jump', p)
   }
-  p.x = clamp(p.x + p.vx * dt, -5.62, 5.62)
-  p.z = min(5.6, p.z + p.vz * dt)
-  const oldY = p.y
+  const oldX = p.x,
+    oldY = p.y,
+    oldZ = p.z
+  p.x += p.vx * dt
+  p.z += p.vz * dt
   p.y += p.vy * dt - 11 * dt * dt
   p.vy -= 22 * dt
-  // Prevent tunnelling under the newly raised tin steps.
-  if (s.cp === 0 && oldY < -0.01) {
-    if (!s.flags.open || (p.y < -2.4 && oldY < -2.4)) p.z = max(p.z, -2.94)
-    else if (p.y < -1.2 && oldY < -1.2) p.z = max(p.z, -5.54)
-    else if (p.y < 0 && oldY < 0) p.z = max(p.z, -7.94)
+  if (s.cp === 0 && p.y < 0 && p.z > -8) {
+    const radius = hypot(p.x, p.z)
+    if (radius > binRadius - 0.4) {
+      const ratio = (binRadius - 0.4) / radius
+      p.x *= ratio
+      p.z *= ratio
+    }
+    p.z = max(p.z, -7.84)
+  } else {
+    p.x = clamp(p.x, -5.62, 5.62)
+    p.z = min(7.8, p.z)
   }
+  ledges(s, p, oldX, oldY, oldZ)
   // Keep the pair on the same task while the partner finishes their crossing.
   if (s.cp < boundaries.length) p.z = max(p.z, boundaries[s.cp] - 2.7)
   if (s.cp === 2 && !s.flags.dry) p.z = max(p.z, -35)
   if (s.cp === 3) heat(s, p, role)
   p.ground = false
+  p.floor = ''
   if (p.vy <= 0) {
     // One-way landing surfaces, with a small allowance at toes and heels.
     let top = -Infinity
     for (const q of platforms) {
       if (q.flag && !s.flags[q.flag]) continue
-      if (abs(p.x - q.x) > q.w / 2 + 0.08 || abs(p.z - q.z) > q.d / 2 + 0.08) continue
-      if (oldY >= q.y - 1e-5 && p.y <= q.y) top = max(top, q.y)
+      if (oldY < q.y - 1e-5 || p.y > q.y || q.y <= top) continue
+      if (!contains(q, p.x, p.z, 0.08)) continue
+      top = q.y
+      p.floor = q.id
     }
     if (Number.isFinite(top)) {
       p.y = top
       p.vy = 0
       p.ground = true
+      if (p.floor === 'tray') p.mid = true
     }
   }
   if (s.cp === 6 && sweeps.some((z, k) => abs(z - p.z) < 0.75 && abs(p.x - s.chefs[k]) < 1.6 && p.y < 1.06)) {
     fall(s, role, 'caught')
-  } else if (p.y < (s.cp === 0 ? -5.8 : -2.5)) {
+  } else if (p.y < (s.cp === 0 ? (p.mid ? -6.42 : -12) : -2.5)) {
     fall(s, role, 'fall')
   }
 }
@@ -199,24 +244,25 @@ function heat(s, p, role) {
   if (p.z > -39.5) return
   if (!s.oven || abs(p.x - (role ? 2 : -2)) > 1.65) {
     if (p.z < -39.65) {
-      stand(p, role ? 2 : -2, 0, -38.6)
-      cue(s, 'hot', p, '炉门关闭，等下次绿灯')
+      stand(p, role ? 2 : -2, surfaces.kiln.y, -38.6)
+      cue(s, 'hot', p)
     } else {
       p.z = -39.45
       p.vz = 0
     }
   } else if (p.z <= -43.5) {
-    const soaked = p.wet
     p.hard = 'baked'
     p.form = 'normal'
     p.wet = false
     p.soft = 0
-    cue(s, 'bake', p, soaked ? '水分蒸发，烤硬了！' : '烘烤定型！')
+    cue(s, 'bake', p)
   }
 }
 
 function arc(p, kind, x, z, duration, height) {
-  p.flight = { kind, x, z, fromX: p.x, fromZ: p.z, duration, height, t: 0 }
+  const y = kind === 'pipe' ? surfaces.press.y : spots.pot.y
+  p.floor = ''
+  p.flight = { kind, x, y, z, fromX: p.x, fromY: p.y, fromZ: p.z, duration, height, t: 0 }
   p.vx = p.vz = p.vy = 0
   p.ground = false
   p.yaw = Math.atan2(x - p.x, z - p.z)
@@ -227,16 +273,17 @@ function flight(s, p, dt) {
   const u = min(1, a.t / a.duration)
   p.x = mix(a.fromX, a.x, u)
   p.z = mix(a.fromZ, a.z, u)
-  p.y = 4 * a.height * u * (1 - u)
-  p.vy = (4 * a.height * (1 - 2 * u)) / a.duration
+  p.y = mix(a.fromY, a.y, u) + 4 * a.height * u * (1 - u)
+  p.vy = (a.y - a.fromY + 4 * a.height * (1 - 2 * u)) / a.duration
   if (u < 1) return
-  stand(p, a.x, 0, a.z)
+  stand(p, a.x, a.y, a.z)
+  p.floor = a.kind === 'pipe' ? 'press' : 'pot'
   if (a.kind === 'launch') {
     p.soft = 7
-    cue(s, 'splash', p, '沸水煮软了全身')
+    cue(s, 'splash', p)
   } else {
     s.flags.drain = true
-    cue(s, 'drain', p, '木勺桥已放下')
+    cue(s, 'drain', p)
   }
 }
 
@@ -245,15 +292,26 @@ function bin(s, acts) {
     f = s.flags
   if (acts[0] && !f.slot && near(b, 'slot') && b.form === 'fold') {
     f.slot = true
-    cue(s, 'slot', b, '左扣已解开')
-  }
+    cue(s, 'slot', b)
+  } else if (acts[0] && !f.slot && near(b, 'slot')) cue(s, 'rattle', b)
   if (acts[1] && !f.fork && near(n, 'fork') && !n.soft) {
     f.fork = true
-    cue(s, 'fork', n, '右扣已撬开')
+    cue(s, 'fork', n)
   }
   if (!f.open && f.fork && f.slot) {
     f.open = true
     cue(s, 'open')
+  }
+  if (f.open && !f.ladder) {
+    const pressed = near(b, 'socket') && b.form === 'roll'
+    if (!f.socket && pressed) cue(s, 'slot', b)
+    f.socket = pressed
+    if (acts[0] && !pressed && near(b, 'socket')) cue(s, 'rattle', b)
+    if (acts[1] && !pressed && near(n, 'pin')) cue(s, 'rattle', n)
+    if (pressed && near(n, 'pin') && !n.soft && acts[1]) {
+      f.ladder = true
+      cue(s, 'open', n)
+    }
   }
 }
 function seesaw(s, acts) {
@@ -262,11 +320,11 @@ function seesaw(s, acts) {
   if (!b.wet && near(b, 'bowl')) {
     b.wet = true
     b.form = 'normal'
-    cue(s, 'bowl', b, '吸饱了水，重量翻倍')
+    cue(s, 'bowl', b)
   }
   if (!f.launched && b.jumped && near(b, 'weight')) {
-    if (!b.wet) cue(s, 'light', b, '太轻了！先去水碗吸水')
-    else if (!near(n, 'launch')) cue(s, 'light', b, '等挂面站上另一端')
+    if (!b.wet) cue(s, 'light', b)
+    else if (!near(n, 'launch')) cue(s, 'light', b)
     else {
       f.launched = true
       arc(n, 'launch', spots.pot.x, spots.pot.z, 1.08, 4.6)
@@ -285,22 +343,22 @@ function rollers(s, acts) {
   if (acts[1] && !f.belt) {
     if (near(n, 'fire')) {
       n.soft &= ~n.section
-      cue(s, 'fire', n, sectionNames[n.section] + '已烘硬')
+      cue(s, 'fire', n)
     } else if (near(n, 'steam')) {
       n.soft = 7
-      cue(s, 'steam', n, '蒸汽让全身回软')
+      cue(s, 'steam', n)
     } else if (near(n, 'crank') && n.soft === 2) {
-      stand(n, 2.5, 0, -30.85)
+      stand(n, 2.5, spots.crank.y, -30.85)
       n.yaw = PI
       cue(s, 'crank', n)
       n.actionTime = 0.95
-    }
+    } else if (near(n, 'crank')) cue(s, 'rattle', n)
   }
   if (f.belt && !f.dry && b.form === 'roll' && near(b, 'rollers')) {
     b.wet = false
     b.form = 'normal'
     f.dry = true
-    cue(s, 'rollers', b, '水挤干了！')
+    cue(s, 'rollers', b)
   }
 }
 
@@ -310,20 +368,20 @@ function slice(s, acts) {
   if (!f.cut && acts[0] && near(b, 'knife')) {
     b.form = 'cut'
     f.cut = true
-    cue(s, 'knife', b, '分出的半片压住了开关')
+    cue(s, 'knife', b)
   }
   if (acts[1] && !f.drawer) {
     if (near(n, 'boil')) {
       // The unimmersed sections rest against the hot rim and dry again.
       n.soft = n.section
       n.hard = ''
-      cue(s, 'boil', n, sectionNames[n.section] + '已煮软')
+      cue(s, 'boil', n)
     } else if (near(n, 'handle') && f.cut && n.soft === 1) {
-      stand(n, 1, 0, -53.3)
+      stand(n, 1, spots.handle.y, -53.3)
       n.yaw = PI
       cue(s, 'handle', n)
       n.actionTime = 1.6
-    }
+    } else if (near(n, 'handle')) cue(s, 'rattle', n)
   }
 }
 
@@ -333,7 +391,7 @@ function freeze(s) {
       p.hard = 'frozen'
       p.soft = 0
       p.form = 'normal'
-      cue(s, 'freeze', p, '冻结定型！')
+      cue(s, 'freeze', p)
     }
   }
   if (!s.flags.ice && s.players.every((p) => p.hard === 'frozen')) {
@@ -350,17 +408,15 @@ export function step(s, inputs = [], dt = 1 / 60) {
   for (const [role, p] of s.players.entries()) {
     const i = inputs[role] || {}
     p.actionTime = max(0, p.actionTime - dt)
-    p.noticeTime = max(0, p.noticeTime - dt)
     if (!p.actionTime) {
       if (p.action === 'crank') {
         s.flags.belt = true
-        cue(s, 'belt', p, '滚轮转起来了！')
+        cue(s, 'belt', p)
       } else if (p.action === 'handle') {
         s.flags.drawer = true
-        cue(s, 'drawer', p, '抽屉拉出来了！')
+        cue(s, 'drawer', p)
       } else p.action = ''
     }
-    if (!p.noticeTime) p.notice = ''
     const held = (i.jump ? 1 : 0) | (i.act ? 2 : 0) | (i.skill ? 4 : 0)
     const pressed = held & ~p.held
     p.held = held
@@ -384,7 +440,7 @@ export function step(s, inputs = [], dt = 1 / 60) {
     if (!bread.wet && !bread.hard && near(bread, 'spray')) {
       bread.wet = true
       bread.form = 'normal'
-      cue(s, 'bowl', bread, '吸饱水了，去炉里烘干！')
+      cue(s, 'bowl', bread)
     }
     f.baked = s.players.every((p) => p.hard === 'baked')
   }
@@ -398,13 +454,11 @@ export function step(s, inputs = [], dt = 1 / 60) {
     }
   }
   for (const p of s.players) if (p.ground) p.jumped = false
-  const unlocked = [f.open, f.drain, f.dry, f.baked, f.drawer, f.ice, true][s.cp]
-  if (unlocked && s.players.every((p) => p.ground && p.y === 0 && p.z <= boundaries[s.cp])) {
+  const unlocked = [f.ladder, f.drain, f.dry, f.baked, f.drawer, f.ice, true][s.cp]
+  if (unlocked && s.players.every((p) => beyond(s, p))) {
     s.cp++
     for (const p of s.players) {
       p.section = 1
-      p.notice = ''
-      p.noticeTime = 0
       if (p.form !== 'cut') p.form = 'normal'
     }
     cue(s, 'checkpoint')
@@ -412,150 +466,6 @@ export function step(s, inputs = [], dt = 1 / 60) {
   return s
 }
 
-// Context shared by local and remote HUDs. The next landmark is derived from
-// the same authoritative state as the puzzle. Key bindings stay in the UI.
-function waypoint(role, x, y, z, label) {
-  return { id: 'waypoint', type: 'waypoint', x, y, z, role, label, r: 1.1 }
-}
 function beyond(s, p) {
-  return p.z <= boundaries[s.cp] && p.y === 0 && p.ground
-}
-function exit(s, role) {
-  if (beyond(s, s.players[role])) return null
-  const c = checkpoints[s.cp + 1]
-  return waypoint(role, shift(role), c.y, c.z, '会合')
-}
-
-export function target(s, role) {
-  const p = s.players[role],
-    f = s.flags
-  if (s.won || p.flight) return null
-  if (s.cp === 0) {
-    if (!f.open) {
-      if (role) return f.fork ? null : spots.fork
-      return f.slot ? null : spots.slot
-    }
-    if (p.y < -2.41 || p.z > -2.9) return waypoint(role, shift(role), -2.4, -4.3, '桶盖')
-    if (p.y < -1.21 || p.z > -5.5) return waypoint(role, shift(role), -1.2, -6.8, '罐头')
-  }
-  if (s.cp === 1) {
-    if (!f.launched) return role ? spots.launch : p.wet ? spots.weight : spots.bowl
-    if (!f.drain) return role ? spots.pot : null
-    if (p.z > -21) return waypoint(role, -2.5, 0, -20.5, '木勺桥')
-  }
-  if (s.cp === 2 && !f.dry) {
-    if (!role) return spots.rollers
-    if (f.belt) return null
-    if (!(p.soft & 2)) return spots.steam
-    return p.soft === 2 ? spots.crank : spots.fire
-  }
-  if (s.cp === 3 && p.hard !== 'baked') {
-    return p.z > -39.5 ? (role ? spots.ovenR : spots.ovenL) : waypoint(role, role ? 2 : -2, 0, -45, '炉门')
-  }
-  if (s.cp === 4 && !f.drawer) {
-    if (!role) return f.cut ? null : spots.knife
-    return p.soft === 1 ? spots.handle : spots.boil
-  }
-  if (s.cp === 5) {
-    if (p.hard !== 'frozen') return role ? spots.freezeR : spots.freezeL
-    if (!f.ice) return null
-    if (p.z > -69.2) return waypoint(role, -1.25, 0, -71.15, '左侧浮冰')
-    if (p.z > -73.6) return waypoint(role, 1.25, 0, -75.55, '右侧浮冰')
-    if (p.z > -78) return waypoint(role, 1, 0, -79.5, '灶台')
-  }
-  if (s.cp === 7) return role ? spots.plateR : spots.plateL
-  return exit(s, role)
-}
-
-function burnTip(n) {
-  if (!(n.soft & 2)) return '中段也硬了，去蒸汽口回软'
-  if (n.soft === 2) return '弯成摇柄，启动滚轮'
-  return '烘硬' + (n.soft === 7 ? '前后两端' : n.soft & 1 ? '前端' : '后端') + '，保留软中段'
-}
-
-export function hint(s, role) {
-  const p = s.players[role],
-    f = s.flags
-  if (s.won) return '成功上桌！'
-  if (beyond(s, p)) return '已到达，等搭档会合'
-  switch (s.cp) {
-    case 0:
-      if (f.open) return '向前连跳三级，爬上案台'
-      if (role) return f.fork ? '等面包解开左扣' : '用硬面条撬开右边的叉子'
-      return f.slot ? '等挂面撬开右扣' : '折叠身体，解开左边的卡扣'
-    case 1:
-      if (f.drain) return '踩着左边的木勺桥过来'
-      if (f.launched) return role ? (p.flight ? '煮软后钻进排水管' : '钻进锅底的排水暗道') : '等挂面放下木勺桥'
-      if (role) return near(p, 'launch') ? '站稳，等面包起跳' : '站到锅铲右端，准备弹射'
-      return p.wet ? '跳起，重重落在锅铲左端' : '走进左侧的水碗吸水增重'
-    case 2:
-      if (f.dry) return '水闸已开，向烤箱前进'
-      if (role) return f.belt ? '等面包卷进滚轮' : burnTip(p)
-      return near(p, 'rollers') && p.form === 'roll' ? '等挂面开动滚轮' : '卷起身体，钻进左侧滚轮'
-    case 3:
-      if (f.baked) return '通过炉门，前往砧板'
-      if (p.hard === 'baked') return '已烘硬，等搭档出炉'
-      return role ? '趁绿灯从右边穿过烤箱' : '趁绿灯从左边穿过烤箱'
-    case 4:
-      if (f.drawer) return '踩上抽屉，穿过缺口'
-      if (role) return p.soft === 1 ? '用软面头勾住把手' : '只把前端浸进沸水'
-      return f.cut ? '半片已压好，等挂面拉抽屉' : '切下半片，压住机关'
-    case 5:
-      if (!f.ice) return p.hard === 'frozen' ? '等搭档一起冻结' : '站到冷气口，冻硬身体'
-      return '先左再右，跳过浮冰'
-    case 6:
-      return '绕过扫帚，或跳过刷头'
-    case 7:
-      return role ? '站到白瓷盘右边' : '站到白瓷盘左边'
-    default:
-      return ''
-  }
-}
-
-export function prompt(s, role) {
-  const p = s.players[role],
-    f = s.flags
-  if (s.won) return ''
-  if (p.action === 'handle') return '勾住把手，拉！'
-  if (p.action === 'crank') return '转动摇柄…'
-  if (p.noticeTime > 0) return p.notice
-  if (p.flight || beyond(s, p)) return ''
-  if (s.cp === 0) {
-    if (f.open) return '{jump} 跳上台阶'
-    if (role && !f.fork && near(p, 'fork')) return '{act} 撬动叉子'
-    if (!role && !f.slot && near(p, 'slot')) return p.form === 'fold' ? '{act} 解开卡扣' : '{skill} 切换到折叠'
-  }
-  if (s.cp === 1) {
-    if (role && f.launched && !f.drain) return '{act} 钻入排水管'
-    if (!role && !f.launched && near(p, 'weight')) {
-      if (!p.wet) return '太轻了，先去吸水'
-      return near(s.players[1], 'launch') ? '{jump} 起跳压铲' : '等挂面站上锅铲'
-    }
-  }
-  if (s.cp === 2) {
-    if (!role && !f.dry && near(p, 'rollers') && p.form !== 'roll') return '{skill} 切换到卷曲'
-    if (role && !f.belt) {
-      if (near(p, 'fire') && p.soft !== 2) {
-        if (!(p.soft & 2)) return '去蒸汽口回软'
-        if (p.section & 2 || !(p.section & p.soft)) return '{skill} 切换至' + (p.soft & 1 ? '前端' : '后端')
-        return '{act} 烘硬' + sectionNames[p.section]
-      }
-      if (near(p, 'steam') && p.soft !== 7) return '{act} 全身回软'
-      if (near(p, 'crank') && p.soft === 2) return '{act} 转动摇柄'
-    }
-  }
-  if (s.cp === 3 && p.hard !== 'baked') {
-    const remaining = s.ovenLeft.toFixed(1) + 's'
-    if (!s.oven) return '等待开门  ' + remaining
-    return (s.ovenLeft < 0.8 && p.z > -39.5 ? '即将关门  ' : '炉门开启  ') + remaining
-  }
-  if (s.cp === 4 && !f.drawer) {
-    if (!role && !f.cut && near(p, 'knife')) return '{act} 切成两片'
-    if (role && near(p, 'boil') && p.soft !== 1)
-      return p.section === 1 ? '{act} 煮软前端' : '{skill} 切换至前端'
-    if (role && near(p, 'handle') && p.soft === 1) return f.cut ? '{act} 勾住抽屉' : '等面包压住开关'
-  }
-  if (s.cp === 5 && f.ice) return '{jump} 跳过冰缝'
-  if (s.cp === 7 && near(p, role ? 'plateR' : 'plateL')) return '原地站稳'
-  return ''
+  return p.z <= boundaries[s.cp] && p.y === checkpoints[s.cp + 1]?.y && p.ground
 }

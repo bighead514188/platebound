@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { atlasTexture } from './materials.js'
+import { paddleLoad, createTransmission } from './machinery.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { platforms } from './level.js'
+import { platforms, surfaces } from './level.js'
 
 const pi = Math.PI,
   { sin, cos } = Math
@@ -88,9 +89,9 @@ function rand() {
   return seed / 2147483647
 }
 function surface(type) {
-  if (type === 'wood' || type === 'steel' || type === 'bin') {
+  if (type === 'wood' || type === 'steel') {
     const wood = type === 'wood'
-    const map = atlasTexture(wood ? 0 : type === 'bin' ? 2 : 1)
+    const map = atlasTexture(wood ? 0 : 1)
     const m = new T.MeshStandardMaterial({
       map,
       metalness: wood ? 0.02 : 0.44,
@@ -98,7 +99,6 @@ function surface(type) {
       bumpMap: map,
       bumpScale: wood ? 0.073 : 0.045,
     })
-    if (type === 'bin') m.color.setRGB(1.57, 1.76, 1.86)
     return m
   }
   const cn = document.createElement('canvas')
@@ -171,107 +171,13 @@ function tomato(g, x, y, z, r) {
     )
   }
 }
-function can(g, x, y, z, angle, col) {
-  const o = group(g, x, y, z)
-  cyl(o, col, 0, 0, 0, 0.65, 1.8)
-  for (const d of [-1, 1]) {
-    cyl(o, steel, 0, d * 0.9, 0, 0.67, 0.14)
-    ring(o, steel, 0, d * 0.98, 0, 0.51, 0.04)
-    ring(o, cream, 0, d * 0.55, 0, 0.635, 0.046)
-  }
-  for (let j = -3; j <= 3; j++) ring(o, col, 0, j * 0.104, 0, 0.65, 0.015)
-  for (const d of [-1, 1]) ring(o, steel, 0, 0.985, d * 0.02, 0.39, 0.015)
-  ring(o, navy, 0, 0.979, 0.14, 0.17, 0.044)
-  o.rotation.set(0.44, angle, pi * 0.48)
-  batch(o)
-}
-function bin(g) {
-  const base = -3.6
-  for (const d of [-1, 1]) {
-    box(g, 0x424f50, d * 6.13, -2.7, 0, 0.36, 5.7, 12, 0.14)
-    for (let j = -6; j < 6; j++) box(g, 0x637073, d * 5.96, -1.8, j + 0.5, 0.23, 3.65, 0.43, 0.094)
-    for (const y of [-3.48, -0.1, 0.13]) box(g, steel, d * 6.03, y, 0, 0.55, 0.2, 12.2, 0.075)
-    box(g, 0x424f50, 5 * d, -1.75, -6, 2, 3.8, 0.26, 0.13)
-    for (let i = 0; i < 6; i++) {
-      const x = d * (4.5 + rand() * 1.25),
-        z = rand() * 7 - 3
-      const p = mesh(
-        g,
-        new T.DodecahedronGeometry(rand() * 0.29 + 0.27),
-        i % 2 ? 0xffe9b8 : 0x6b7849,
-        x,
-        base + 0.23,
-        z
-      )
-      p.scale.y = 0.82
-      p.rotation.set(rand(), rand(), rand())
-    }
-  }
-  box(g, 0x424f50, 0, -2.5, -6.3, 8, 2.55, 0.36, 0.13)
-  // Pressed sheet metal with cap screws, drain holes and an aged brass rail.
-  for (const d of [-1, 1]) {
-    for (let i = -5; i < 6; i++)
-      for (const y of [-0.49, -3.13]) {
-        cyl(g, steel, 5.86 * d, y, i + 0.5, 0.081, 0.12, 0.081, 6).rotation.z = pi / 2
-      }
-    pipe(g, brass, 0.048, [
-      [d * 5.89, -1.1, -4.9],
-      [d * 5.68, -1.1, -4],
-      [d * 5.68, -1.1, 3],
-      [d * 5.89, -1.1, 4.2],
-    ])
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 3; j++) {
-        cyl(g, navy, d * (4.29 + i * 0.38), -1.19 + j * 0.35, -5.84, 0.09, 0.04).rotation.x = pi / 2
-      }
-  }
-  box(g, steel, 0, -1.24, -6.22, 8.5, 0.16, 0.57, 0.075)
-  for (let i = -5; i <= 5; i++) box(g, 0x637073, i * 0.7, -2.54, -6.1, 0.4, 2.64, 0.24, 0.1)
-  can(g, -4.04, base + 0.69, -4.28, 0.48, red)
-  can(g, 5.11, base + 0.7, 2.13, 1.32, teal)
-  can(g, 4.23, base + 0.84, -4.57, -0.54, gold)
-  tomato(g, -4.36, base + 0.75, 0.48, 0.8)
-  tomato(g, -5.07, base + 0.45, 1.32, 0.49)
-  tomato(g, 3.98, base + 0.51, -3.34, 0.59)
-  for (let i = 0; i < 7; i++) {
-    const a = rand() * 6.28,
-      x = i < 3 ? -4.48 : 4.99,
-      z = i < 3 ? 2.2 : -0.3
-    ball(
-      g,
-      i % 2 ? 0x445d2d : 0x73814d,
-      x + 0.36 * sin(a),
-      base + 0.28,
-      z + 0.32 * cos(a),
-      0.32,
-      0.22,
-      0.81
-    ).rotation.set(rand(), a, 0)
-  }
-  for (let j = 0; j < 2; j++) {
-    const x = j ? 3.8 : -3.5,
-      z = j ? 0.7 : 3.8
-    const points = Array.from({ length: 18 }, (_, i) => [
-      x + 0.58 * cos(i * 0.46),
-      base + 0.11 + i * 0.02,
-      z + 0.4 * sin(i * 0.46),
-    ])
-    pipe(g, 0xb2521f, 0.106, points)
-  }
-  for (let i = 0; i < 194; i++) {
-    const x = rand() * 11 - 5.5,
-      z = rand() * 8 - 3.1
-    if (Math.abs(x) < 3.5 && rand() > 0.39) continue
-    const r = rand() * 0.072 + 0.02
-    mesh(g, new T.IcosahedronGeometry(r), i % 3 ? 0xb8874c : 0x6e7736, x, base + r * 0.4, z)
-  }
-  batch(g)
-}
-function platformsAndSteps(scene, updates) {
+function platformsAndSteps(scene, updates, ledges) {
   const mats = {}
   for (const p of platforms) {
+    if (p.inBin || p.id === 'plates') continue
     const { id, type, x, y, z, w, d, flag } = p
     const g = group(scene, x, y, z)
+    if (['press', 'cooler', 'ice1', 'ice2'].includes(id)) ledges.push({ g, p })
     if (flag) {
       let level = 0
       updates.push((s) => {
@@ -282,18 +188,7 @@ function platformsAndSteps(scene, updates) {
         if (id === 'drawer') g.scale.z = 0.02 + 0.98 * level
       })
     }
-    if (type === 'bin') bin(group(g, 0, 3.6, 0))
-    if (type === 'lid' || type === 'tin') {
-      const h = id === 'tin' ? 2.5 : 1.18
-      box(g, id === 'tin' ? 0x852c18 : teal, 0, -h / 2, 0, w, h, d, 0.24)
-      for (const a of [-0.08, -0.25, -h + 0.1]) box(g, steel, 0, a, 0, w + 0.05, 0.12, d + 0.025, 0.05)
-      for (let j = -2; j <= 2; j++) {
-        box(g, gold, j * 1.19, -0.67, d / 2, 0.45, 0.14, 0.06, 0.025).rotation.z = 0.68
-        box(g, gold, j * 1.19 + 0.31, -0.67, d / 2, 0.45, 0.14, 0.06, 0.025).rotation.z = -0.68
-      }
-      box(g, 0x98b6ba, 0, -0.02, 0, w - 0.29, 0.074, d - 0.29, 0.036)
-      for (const a of [-1, 1]) ring(g, steel, a * 1.48, 0.02, 0, 0.64, 0.047)
-    } else if (type === 'bridge') {
+    if (type === 'bridge') {
       box(g, 0xa45e33, 0, -0.18, 0, w, 0.36, d, 0.16)
       for (let i = -2; i <= 2; i++) box(g, i % 2 ? 0xbb834b : 0xac6e36, i * 0.68, -0.02, 0, 0.65, 0.07, d, 0.03)
       for (const i of [-1, 1]) for (const j of [-1, 1]) cyl(g, brass, i * 1.34, 0.012, j * 2.62, 0.09, 0.04)
@@ -303,8 +198,9 @@ function platformsAndSteps(scene, updates) {
     } else {
       const ice = type === 'ice',
         wood = type === 'wood'
-      const h = type === 'bin' ? 1.8 : id.startsWith('ice') ? 0.65 : 5.85
-      box(g, ice ? 0x55adcb : wood ? 0x95512b : navy, 0, -h / 2 - 0.05, 0, w, h, d, 0.19)
+      const h = id.startsWith('ice') ? 0.78 : 6 + y
+      const recess = id === 'chop' ? 1.1 : 0
+      box(g, ice ? 0x55adcb : wood ? 0x95512b : navy, 0, -h / 2 - 0.05, -recess / 2, w, h, d - recess, 0.19)
       box(g, ice ? 0xbdf8fe : wood ? 0xc2743c : steel, 0, -0.19, 0, w + 0.05, 0.36, d, 0.12)
       const top = mesh(g, new T.PlaneGeometry(w - 0.08, d - 0.08), (mats[type] ??= surface(type)), 0, 0, 0)
       top.rotation.x = -pi / 2
@@ -313,48 +209,16 @@ function platformsAndSteps(scene, updates) {
         box(g, ice ? 0xe5ffff : wood ? brass : steel, dir * (w / 2 - 0.11), 0, 0, 0.14, 0.06, d - 0.05, 0.03)
         if (wood) box(g, 0xfec779, 0, -0.55, (dir * d) / 2, w - 0.6, 0.09, 0.04)
       }
-      if (!ice && type !== 'bin') {
+      if (!ice) {
         for (const j of [-1, 1])
           for (const k of [-1, 1]) {
-            box(g, teal, j * 2.82, -2.99, (k * d) / 2, 5.37, 4.35, 0.12, 0.058)
-            box(g, brass, j * 2.82, -1.42, k * (d / 2 + 0.07), 1.34, 0.13, 0.18, 0.066)
+            box(g, teal, j * 2.82, -2.99, (k * d) / 2 - (k > 0 ? recess : 0), 5.37, 4.35, 0.12, 0.058)
+            box(g, brass, j * 2.82, -1.42, k * (d / 2 + 0.07) - (k > 0 ? recess : 0), 1.34, 0.13, 0.18, 0.066)
           }
       }
     }
     batch(g)
   }
-}
-function fixtures(scene, updates) {
-  const g = group(scene, 0, -3.6, 0)
-  const clasp = group(g, -2.5, 0.2, -1.4),
-    fork = group(g, 2.5, 0.19, -1.2)
-  for (const d of [-1, 1]) {
-    const x = d * 2.5
-    box(g, navy, x, 0.035, -1, 1.9, 0.13, 1.9, 0.06)
-    box(g, d < 0 ? red : teal, x, 0.1, -1, 1.77, 0.09, 1.77, 0.04)
-    pipe(g, brass, 0.082, [
-      [x, 0.11, -1.6],
-      [x, 0.11, -2.14],
-      [x * 0.8, 0.085, -2.52],
-      [0.14 * d, 0.082, -2.52],
-      [0.14 * d, 0.12, -3.37],
-    ])
-    for (const t of [-1, 1]) cyl(g, steel, x + 0.75 * t, 0.16, -0.29, 0.063, 0.05)
-  }
-  // A sprung brass suitcase latch and a fork with four steel tines.
-  box(clasp, brass, 0, 0.48, 0, 1.51, 1.05, 0.37, 0.11)
-  box(clasp, navy, 0, 0.49, 0.179, 1.16, 0.4, 0.15, 0.067)
-  box(clasp, red, 0, 0.52, 0.267, 1.02, 0.24, 0.075, 0.024)
-  for (const j of [-1, 1]) cyl(clasp, steel, j * 0.6, 0.005, 0, 0.185, 0.17).rotation.z = pi * 0.5
-  box(fork, steel, 0, 0, 0.71, 0.27, 0.14, 1.74, 0.067)
-  box(fork, steel, 0, 0, -0.26, 1.03, 0.16, 0.53, 0.071)
-  for (let i = 0; i < 4; i++) box(fork, steel, i * 0.29 - 0.43, 0, -0.94, 0.135, 0.14, 1.13, 0.066)
-  box(fork, teal, 0, 0, 1.29, 0.38, 0.22, 0.96, 0.11)
-  for (const o of [g, clasp, fork]) batch(o)
-  updates.push((s) => {
-    clasp.rotation.x = s.flags.slot ? -1.44 : -0.12
-    fork.rotation.x = s.flags.fork ? -0.79 : 0.21
-  })
 }
 function boiling(scene, updates) {
   const g = group(scene, 0, 0, -15.5),
@@ -379,12 +243,14 @@ function boiling(scene, updates) {
       if (piece.position.y > 0.09 && piece.position.y < 0.24) piece.material.color.set(0xffebce)
     }
   batch(paddle)
-  let kick = 0
-  updates.push((s) => {
-    const n = s.players[1]
-    if (n.flight?.kind === 'launch') kick = Math.max(0, 1 - n.flight.t * 1.9)
-    else kick = 0
-    paddle.rotation.z = 0.31 * kick + (!s.flags.launched && n.z < -14.5 && n.x > 1 ? -0.04 : 0.005)
+  let angle = 0,
+    previous = 0
+  updates.push((s, t) => {
+    const { tilt, kick } = paddleLoad(s, t)
+    const dt = T.MathUtils.clamp(t - previous, 0, 0.2)
+    angle += (tilt - angle) * (1 - Math.exp(-18 * dt))
+    previous = t
+    paddle.rotation.z = angle + kick
   })
   for (const [x, z, r, h, coat] of [
     [-3, 3.5, 1.37, 0.55, 0x365867],
@@ -417,10 +283,10 @@ function boiling(scene, updates) {
         [x, -0.82, z],
         [x, -1.4, z - 1.6],
         [1.3, -1.4, z - 3.2],
-        [1.3, 0.06, z - 4.5],
+        [1.3, surfaces.press.y + 0.06, z - 4.5],
       ])
-      ring(g, brass, 1.3, 0.08, z - 4.5, 0.59, 0.08)
-      cyl(g, navy, 1.3, 0.085, z - 4.5, 0.55, 0.045)
+      ring(g, brass, 1.3, surfaces.press.y + 0.08, z - 4.5, 0.59, 0.08)
+      cyl(g, navy, 1.3, surfaces.press.y + 0.085, z - 4.5, 0.55, 0.045)
       spray(scene, updates, x, 0.28, z - 15.5, 1.68, 1.93)
     }
   }
@@ -480,6 +346,7 @@ function spray(scene, updates, x, y, z, width, h, flame = false) {
   })
 }
 function steamworks(scene, updates) {
+  updates.push(createTransmission(scene))
   const g = group(scene, 0, 0, -32)
   for (const [x, c] of [
     [2.5, red],
@@ -528,11 +395,13 @@ function steamworks(scene, updates) {
     drums.forEach((a, j) => (a.rotation.x = s.flags.belt ? t * (j ? 3 : -3) : 0))
   })
   batch(g)
-  for (const [z, flag] of [
-    [-35.5, 'dry'],
-    [-47.5, 'baked'],
+}
+function gates(scene, updates, pressEquipment) {
+  for (const [parent, z, flag] of [
+    [pressEquipment, -35.5, 'dry'],
+    [scene, -47.5, 'baked'],
   ]) {
-    const gate = group(scene, 0, 0, z)
+    const gate = group(parent, 0, flag === 'dry' ? 0 : surfaces.kiln.y, z)
     box(gate, navy, 0, 0.67, 0, 12, 1.34, 0.31, 0.1)
     for (let j = -8; j <= 8; j++) box(gate, brass, j * 0.65, 0.66, 0.17, 0.071, 1.19, 0.05).rotation.z = -0.22
     for (const d of [-1, 1]) {
@@ -545,14 +414,29 @@ function steamworks(scene, updates) {
 }
 export function createCounters(scene) {
   const updates = []
-  platformsAndSteps(scene, updates)
-  fixtures(scene, updates)
+  const ledges = []
+  platformsAndSteps(scene, updates, ledges)
   boiling(scene, updates)
-  steamworks(scene, updates)
+  const pressEquipment = group(scene, 0, surfaces.press.y, 0)
+  steamworks(pressEquipment, updates)
+  ledges.push({ g: pressEquipment, p: surfaces.press })
+  gates(scene, updates, pressEquipment)
   gantries(scene)
-  return (s, t) => {
+  const updateScene = (s, t) => {
     for (const update of updates) update(s, t)
   }
+  const hidden = []
+  updateScene.sightline = (player) => {
+    while (hidden.length) hidden.pop().visible = true
+    if (!player) return
+    for (const { g, p } of ledges) {
+      if (g.visible && player.y < p.y - 0.08 && player.z < p.z - p.d / 2 + 0.03) {
+        g.visible = false
+        hidden.push(g)
+      }
+    }
+  }
+  return updateScene
 }
 
 // A high rack suspended above the work surface makes the scale of the
@@ -576,7 +460,8 @@ function gantries(scene) {
     depthWrite: false,
   })
   for (const [index, z] of [-20.4, -40, -63.8, -93].entries()) {
-    const g = group(scene, 0, 0, z)
+    const rise = [2.7, 0.6, 3.75, 1.88][index]
+    const g = group(scene, 0, rise, z)
     for (const d of [-1, 1]) {
       const x = d * 6.52
       cyl(g, navy, x, 1, 0, 0.235, 13)
@@ -605,13 +490,14 @@ function gantries(scene) {
       bulb.castShadow = false
       scene.add(bulb)
       bulb.position.z = z
+      bulb.position.y += rise
       const halo = new T.Sprite(spriteMat)
-      halo.position.set(x, 5.77, z + 0.31)
+      halo.position.set(x, 5.77 + rise, z + 0.31)
       halo.scale.set(5.3, 4.2, 1)
       scene.add(halo)
     }
     for (const d of [-1, 1]) {
-      const x = d * (d > 0 ? 4.98 : 5.18),
+      const x = d * (d > 0 ? 6.03 : 6.21),
         y = index % 2 === 0 ? 3.46 : 3.94
       const hanging = group(g, x, y, 1.32)
       hanging.rotation.y = 0.23 * d

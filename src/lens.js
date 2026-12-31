@@ -30,38 +30,51 @@ export function makeLens(renderer) {
       uniform sampler2D frame,depth;
       uniform vec2 pixel,clip;
       uniform float focus;
+      // Limit individual specular samples before scattering them across
+      // the bloom kernel. A tiny metal highlight can exceed half-float range.
+      vec3 sampleFilm(vec2 st){
+        vec3 value=texture2D(frame,st).rgb;
+        if(any(isnan(value)))return vec3(.13);
+        return clamp(value,0.,6.);
+      }
       float distanceAt(vec2 at){
         float d=texture2D(depth,at).r;
         return clip.x*clip.y/(clip.y-d*(clip.y-clip.x));
       }
       void main(){
         float d=distanceAt(coord);
-        float radius=smoothstep(focus+2.,focus+21.,d)*.0076;
+        float radius=smoothstep(focus+2.,focus+25.,d)*.01;
         radius+=.005*(1.-smoothstep(1.,3.2,d));
         vec2 stepSize=pixel/pixel.y;
-        vec3 base=texture2D(frame,coord).rgb;
+        vec3 base=sampleFilm(coord);
         float ao=0.;
         vec3 glow=vec3(0.);
         vec3 col=base;
+        float weight=1.;
         for(int i=0;i<12;i++){
           float j=float(i);
           vec2 v=vec2(cos(j*2.39996),sin(j*2.39996))*sqrt((j+1.)/12.)*stepSize;
-          if(radius>.0002) col+=texture2D(frame,coord+v*radius).rgb;
-          vec3 bright=texture2D(frame,coord+v*.025).rgb;
+          if(radius>.0002){
+            vec2 uv=coord+v*radius;
+            float w=1.-smoothstep(1.,4.,d-distanceAt(uv));
+            col+=sampleFilm(uv)*w;
+            weight+=w;
+          }
+          vec3 bright=min(vec3(2.2),sampleFilm(coord+v*.021));
           glow+=bright*smoothstep(.74,2.2,dot(bright,vec3(.3,.6,.1)));
           float diff=d-distanceAt(coord+v*.009);
           ao+=smoothstep(.017,.12,diff)*(1.-smoothstep(.25,1.0,diff));
         }
-        if(radius>.0002)col*=1./13.;
-        col*=1.-ao*.043*(1.-smoothstep(10.,22.,d));
-        col+=glow*.013;
+        col/=weight;
+        col*=1.-ao*.051*(1.-smoothstep(10.,22.,d));
+        col+=glow*.009;
         vec2 center=coord-.5;
         float corner=dot(center,center);
         col*=1.08-.96*corner;
         float gray=dot(col,vec3(.2126,.7152,.0722));
         col=mix(vec3(gray),col,.91);
         col=mix(col*vec3(.82,.96,1.09),col*vec3(1.06,1.01,.96),smoothstep(.022,.51,gray));
-        gl_FragColor=vec4(col,1.);
+        gl_FragColor=vec4(clamp(col,0.,12.),1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;

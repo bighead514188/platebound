@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGame, step, rewind, hint, prompt, target } from '../src/sim.js'
+import { createGame, step, rewind } from '../src/sim.js'
 import { checkpoints } from '../src/level.js'
 import { Driver, BREAD as B, NOODLE as N } from './driver.js'
-import { route } from './route.js'
+import { bridge, route } from './route.js'
 
 test('fresh start → plate without a reset, and deterministic input replay', (t) => {
   const d = new Driver()
@@ -13,6 +13,7 @@ test('fresh start → plate without a reset, and deterministic input replay', (t
     play(d)
   }
   assert.equal(d.game.won, true)
+  assert.deepEqual(d.failures, [])
   assert.deepEqual(
     d.visited,
     checkpoints.map((_, i) => i)
@@ -117,7 +118,7 @@ test('locked mechanisms cannot be bypassed by simply running and jumping forward
   }
 })
 
-test('random keyboard sequences stay finite, serializable and independent of HUD queries', () => {
+test('random keyboard sequences stay deterministic through JSON snapshot round trips', () => {
   let seed = 420
   const random = (n) => {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
@@ -132,20 +133,16 @@ test('random keyboard sequences stay finite, serializable and independent of HUD
   })
   for (const cp of checkpoints.keys()) {
     const d = new Driver(cp)
-    const mirror = createGame(cp)
+    let mirror = createGame(cp)
     for (let i = 0; i < 60; ++i) {
       const a = key(),
         b = key()
       d.hold(12, a, b)
       for (let j = 0; j < 12; ++j) step(mirror, [a, b], 1 / 60)
-      const remote = JSON.parse(JSON.stringify(d.game))
-      for (const role of [B, N]) {
-        for (const query of [hint, prompt, target]) {
-          assert.deepEqual(query(d.game, role), query(remote, role))
-        }
-      }
+      mirror = JSON.parse(JSON.stringify(mirror))
+      assert.deepEqual(JSON.parse(JSON.stringify(d.game)), mirror)
     }
-    assert.deepEqual(d.game, mirror)
+    assert.deepEqual(JSON.parse(JSON.stringify(d.game)), mirror)
   }
 })
 
@@ -230,16 +227,17 @@ test('a noodle that falls after draining returns at the pipe exit, preserving th
   d.until((s) => s.sound === 'fall')
   assert.equal(d.game.players[N].z, checkpoints[2].z)
   assert.ok(d.game.flags.drain)
-  d.move(B, { x: -2.5, z: -25 })
+  bridge(d)
   assert.equal(d.game.cp, 2)
 })
 
-test('holding forward between bin jumps does not slip under the final counter', () => {
+test('holding forward and repeating the old jump timing cannot bypass the bin climb', () => {
   const d = new Driver()
   for (let i = 0; i <= 200; ++i) {
     const pair = { z: -1, act: i === 34, jump: [52, 104, 156].includes(i) }
     d.frame({ ...pair, skill: pair.act }, pair)
   }
-  assert.equal(d.game.cp, 1)
-  assert.ok(d.game.players.every((p) => p.ground && p.y === 0))
+  assert.equal(d.game.cp, 0)
+  assert.ok(!d.game.flags.ladder)
+  assert.ok(d.game.players.every((p) => p.y < 0))
 })
