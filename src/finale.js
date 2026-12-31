@@ -2,7 +2,8 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createActor, createChef } from './actors.js'
-import { spots, sweeps } from './level.js'
+import { cutTiming } from './machinery.js'
+import { spots, sweeps, surfaces } from './level.js'
 
 const { PI, sin, cos } = Math
 const right = PI / 2,
@@ -422,8 +423,6 @@ function prep(parent) {
   )
   const half = createActor(0)
   parent.add(half.root)
-  half.root.position.set(knife.x - 0.39, 0.127, knife.z + 0.32)
-  half.root.rotation.y = -0.21
   const crumb = { form: 'slice', hard: 'baked', ground: true }
   const knob = group(parent, 1, 0.45, -54.9),
     handle = batch(knob)
@@ -498,16 +497,27 @@ function prep(parent) {
     p.scale.setScalar(sin(h * PI) * 0.063)
   })
   return (s, t) => {
-    const [bread, noodle] = s.players
-    const cut = s.flags.cut
-    blade.rotation.z =
-      bread.action === 'knife'
-        ? 0.97 - 0.98 * sin(((0.4 - bread.actionTime) * PI) / 0.4)
-        : 0.97 + 0.039 * cos(t * 2.2)
-    button.material.color.set(cut ? jade : crimson)
-    button.position.y = cut ? 0.033 : 0.093
-    half.root.visible = cut
-    if (cut) half.update(crumb, t)
+    const noodle = s.players[1]
+    const { age, contact, fall, press, lift } = cutTiming(s)
+    const rest = 0.97 + 0.039 * cos(t * 2.2)
+    const stroke = T.MathUtils.smoothstep(age, 0, contact) - T.MathUtils.smoothstep(age, 0.196, 0.4)
+    blade.rotation.z = rest - (rest + 0.017) * stroke
+    button.material.color.set(press > 0.62 ? jade : crimson)
+    button.position.y = 0.093 - 0.06 * press
+    half.root.visible = age >= contact
+    if (half.root.visible) {
+      // A short drop from the cutting edge, followed by the weight of the
+      // crust depressing the switch before the handle springs free.
+      const settle = T.MathUtils.smoothstep(age, contact, 0.284)
+      half.root.position.set(
+        knife.x - 0.19 - 0.2 * settle,
+        button.position.y + 0.094 + 0.198 * (1 - fall * fall),
+        knife.z - 0.041 + 0.361 * settle
+      )
+      half.root.rotation.set(0.19 * (1 - settle), -0.21 * settle, 0.142 * sin(PI * settle))
+      half.update(crumb, t)
+    }
+    knob.position.y = 0.309 + 0.141 * lift + 0.058 * sin(PI * T.MathUtils.smoothstep(age, 0.32, 0.4))
     // Match the arc of the hook in the actor's segmented noodle rig.
     const pull = noodle.action === 'handle' ? T.MathUtils.clamp((1.18 - noodle.actionTime) / 0.85, 0, 1) : 0
     knob.position.z = -54.9 + 0.7 * (s.flags.drawer ? 1 : pull)
@@ -762,9 +772,12 @@ function garnish(b, x, z, a) {
 }
 
 function table(parent) {
-  const root = group(parent, 0, 0, spots.plateL.z)
+  const root = group(parent, 0, surfaces.plates.y, spots.plateL.z)
+  const place = group(parent, 0, 0, spots.plateL.z)
+  const cutlery = batch(place)
   const b = batch(root)
-  const shadows = [[0, 0.011, 0, 12.08, 12.08, 0.76]]
+  const shadows = []
+  const under = [[0, 0.011, 0, 12.08, 12.08, 0.76]]
   b.drum(porcelain, 0, 0.026, 0, 3.345, 0.092)
   const outline = [
     [3.23, 0],
@@ -787,6 +800,24 @@ function table(parent) {
     0,
     0
   )
+  for (let i = 0; i < 5; i++) {
+    const y = (i * surfaces.plates.y) / 5
+    const angle = i * 2.71
+    const x = 0.061 * cos(angle),
+      z = 0.048 * sin(angle)
+    cutlery.add(
+      new T.LatheGeometry(
+        outline.map(([r, h]) => new T.Vector2(r, h)),
+        72
+      ),
+      porcelain,
+      x,
+      y,
+      z
+    )
+    cutlery.ring(i % 2 ? gold : 0x27444c, x, y + 0.339, z, 4.07, 0.022)
+    cutlery.drum(porcelain, x, y + 0.089, z, 3.29, 0.18)
+  }
   b.ring(gold, 0, 0.342, 0, 4.074, 0.019)
   b.ring(0x27444c, 0, 0.281, 0, 3.806, 0.016)
   b.ring(gold, 0, 0.249, 0, 3.731, 0.011)
@@ -795,14 +826,16 @@ function table(parent) {
     garnish(b, sign * 2.189, 1.586 - sign * 0.106, sign * -1.862)
     shadows.push(
       [sign * 2.572, 0.081, -0.753 + sign * 0.262, 1.342, 1.284, 0.64],
-      [sign * 2.189, 0.081, 1.586 - sign * 0.106, 1.293, 1.247, 0.66],
+      [sign * 2.189, 0.081, 1.586 - sign * 0.106, 1.293, 1.247, 0.66]
+    )
+    under.push(
       [sign * 4.918, 0.01, 1.411, 1.081, 7.628, 0.51],
       [sign * 4.859, 0.015, -1.866, 1.434, 5.464, 0.46]
     )
     // Polished flatware.
-    b.box(silver, sign * 4.918, 0.081, 1.414, 0.309, 0.154, 4.22, 0.076)
-    b.box(steel, sign * 4.918, 0.147, 1.638, 0.188, 0.026, 3.319, 0.012)
-    b.egg(silver, sign * 4.918, 0.083, 3.366, 0.219, 0.081, 0.378)
+    cutlery.box(silver, sign * 4.918, 0.081, 1.414, 0.309, 0.154, 4.22, 0.076)
+    cutlery.box(steel, sign * 4.918, 0.147, 1.638, 0.188, 0.026, 3.319, 0.012)
+    cutlery.egg(silver, sign * 4.918, 0.083, 3.366, 0.219, 0.081, 0.378)
     if (sign > 0) {
       const profile = new T.Shape()
       profile.moveTo(-0.107, 0)
@@ -810,7 +843,7 @@ function table(parent) {
       profile.lineTo(0.146, 3.12)
       profile.bezierCurveTo(0.13, 3.46, -0.643, 3.39, -0.533, 2.56)
       profile.quadraticCurveTo(-0.303, 1.319, -0.107, 0)
-      b.add(
+      cutlery.add(
         new T.ExtrudeGeometry(profile, {
           depth: 0.043,
           bevelSize: 0.018,
@@ -824,13 +857,22 @@ function table(parent) {
         -right
       )
     } else {
-      b.egg(silver, -4.918, 0.139, -1.081, 0.458, 0.087, 0.637)
+      cutlery.egg(silver, -4.918, 0.139, -1.081, 0.458, 0.087, 0.637)
       for (let j = 0; j < 4; j++) {
-        b.add(new T.CylinderGeometry(0.036, 0.084, 2.193, 8), silver, -5.259 + j * 0.227, 0.159, -2.034, -right)
+        cutlery.add(
+          new T.CylinderGeometry(0.036, 0.084, 2.193, 8),
+          silver,
+          -5.259 + j * 0.227,
+          0.159,
+          -2.034,
+          -right
+        )
       }
     }
   }
+  cutlery.finish()
   b.finish()
+  contacts(place, under)
   contacts(root, shadows)
   const guest = createChef('guest')
   parent.add(guest.root)
@@ -862,7 +904,7 @@ function table(parent) {
 
 export function createFinale(scene) {
   const sections = [oven, prep, freezer, crew, table].map((build, i) => {
-    const node = group(scene)
+    const node = group(scene, 0, [surfaces.kiln.y, surfaces.board.y, surfaces.cooler.y, 0, 0][i], 0)
     const update = build(node)
     const z = [-41.5, -52.5, -65.5, -85, -97][i]
     return { node, update, z }

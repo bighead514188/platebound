@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { access } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { runServer } from './ws-client.js'
+import { checkHud, enterFromIntro } from './hud.js'
 
 const bread = '.bread .identity'
 const noodle = '.noodle .identity'
@@ -17,7 +18,7 @@ async function player(t, url, name, errors) {
   })
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1024, height: 600 } })
-  page.setDefaultTimeout(20000)
+  page.setDefaultTimeout(45000)
   const error = (message) => {
     errors.push(`${name} — ${message}`)
     t.diagnostic(errors.at(-1))
@@ -55,7 +56,7 @@ async function checkScene(page, name) {
   await page.locator('#menu').waitFor({ state: 'hidden' })
   await page.locator('#cinema').waitFor({ state: 'hidden' })
   await page.locator('#division').waitFor()
-  await page.locator('#location').filter({ hasText: '垃圾桶' }).waitFor()
+  await checkHud(page)
   const pause = await page.locator('#pause').boundingBox()
   const { width, height } = page.viewportSize()
   assert.ok(
@@ -91,7 +92,7 @@ async function checkScene(page, name) {
   )
 }
 
-test('production UI • local intro, controls, pause, rewind, room and sync', { timeout: 180000 }, async (t) => {
+test('production UI • local intro, controls, pause, rewind, room and sync', { timeout: 240000 }, async (t) => {
   await access(new URL('../dist/index.html', import.meta.url))
   const url = (await runServer(t)).replace('ws://', 'http://').replace('/play', '/')
   const errors = []
@@ -100,12 +101,12 @@ test('production UI • local intro, controls, pause, rewind, room and sync', { 
   await host.locator('#modal table').filter({ hasText: '形变' }).waitFor()
   await host.locator('#done').click()
   await host.locator('#local').click()
-  await host.locator('#cinema').waitFor()
-  await host.locator('#skip').click()
+  await enterFromIntro(host)
   await checkScene(host, 'local')
   const initial = [await identity(host, bread, '面包'), await identity(host, noodle, '挂面')]
   await pressUntil(host, 'KeyQ', () => identity(host, bread, '折叠'))
   await pressUntil(host, 'KeyL', () => identity(host, noodle, '中段'))
+  await checkHud(host)
   await host.keyboard.press('Escape')
   const resume = host.locator(dialog).getByRole('button', { name: /继续冒险/ })
   await resume.click()
@@ -117,6 +118,7 @@ test('production UI • local intro, controls, pause, rewind, room and sync', { 
     [bread, noodle, initial]
   )
   await host.keyboard.press('Escape')
+  assert.doesNotMatch(await host.locator(dialog).innerText(), /解开两侧|踩着罐头|卡扣|卡槽|插销/)
   await host.locator('#saves').click()
   await host.locator('#saved').waitFor()
   assert.equal(await host.locator('#saved option').count(), 1)

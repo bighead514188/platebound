@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { portrait } from './portrait.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
@@ -518,6 +519,9 @@ function strandRig(parent) {
   const arms = [-1, 1].map((s) => arm(mid, s, teal))
   const legs = [-1, 1].map((s) => leg(parent, s, teal))
   const vals = [0, 0, 0]
+  let lastSection,
+    glintStart = -10
+  const glint = color(0x58fbee)
   const c = color(0)
   const dry = color(0xf1c471),
     boiled = color(0xffeabc),
@@ -529,6 +533,10 @@ function strandRig(parent) {
     legs[i].position.set(s * 0.075, 0.31, 0)
   }
   return (p, t, gait, run, air) => {
+    if (lastSection && p.section && p.section !== lastSection) glintStart = t
+    lastSection = p.section
+    const time = t - glintStart
+    const pulse = time < 0 ? 0 : 1 - T.MathUtils.smoothstep(time, 0.48, 1.22)
     const frozen = p.hard === 'frozen'
     const baked = p.hard === 'baked'
     mat.emissive.set(frozen ? 0x12617f : 0)
@@ -592,6 +600,10 @@ function strandRig(parent) {
         (0.066 + 0.031 * T.MathUtils.smoothstep(f, 0.63, 0.79) + 0.004 * amp + 0.0017 * sin(i * 0.46)) * bevel
       c.copy(frozen ? ice : baked ? toast : dry)
       if (!frozen) c.lerp(boiled, amp)
+      if (pulse > 0 && p.section & (4 >> zone)) {
+        const wave = Math.max(0, cos((f * 3 - time * 1.72) * 2 * PI))
+        c.lerp(glint, 0.94 * pulse).multiplyScalar(1 + pulse * (0.82 + 1.28 * wave))
+      }
       for (let j = 0; j < sides; j++) {
         const theta = (j * 2 * PI) / sides
         const ridge = r * (1 + 0.042 * sin(theta * 7 + f * 0.75))
@@ -770,110 +782,10 @@ export function createChef(role) {
   }
   jacket.finish()
   const head = group(body, 0, 2.383, 0.04)
-  head.scale.set(0.672, 0.756, 0.694)
-  const h = batch(head)
-  h.add(
-    loft(
-      [
-        [-0.816, 0.061, 0.047, 0.272],
-        [-0.802, 0.256, 0.272, 0.282],
-        [-0.741, 0.388, 0.381, 0.235],
-        [-0.565, 0.536, 0.554, 0.14],
-        [-0.376, 0.647, 0.644, 0.086],
-        [-0.172, 0.695, 0.715, 0.05],
-        [0.054, 0.721, 0.729, 0.024],
-        [0.28, 0.732, 0.744, 0.011],
-        [0.526, 0.687, 0.701, -0.009],
-        [0.765, 0.569, 0.604, -0.043],
-        [0.889, 0.31, 0.361, -0.073],
-        [0.931, 0.003, 0.003, -0.11],
-      ],
-      40
-    ),
-    skin,
-    0,
-    0,
-    0
-  )
-  h.ball(hair, 0, 0.185, -0.202, 0.75, 0.79, 0.664)
-  for (const s of [-1, 1]) {
-    h.ball(skin, s * 0.709, -0.084, 0.022, 0.117, 0.208, 0.107)
-    h.ball(0xb47555, s * 0.762, -0.065, 0.097, 0.049, 0.126, 0.056)
-    h.ball(hair, s * 0.677, 0.238, 0.171, 0.086, 0.331, 0.157, -0.084)
-    for (let i = 0; i < 3; i++)
-      h.ball(
-        0x382419,
-        s * (0.697 + 0.022 * i),
-        0.226 + 0.028 * i,
-        0.223 - i * 0.043,
-        0.042,
-        0.281,
-        0.058,
-        -0.233
-      )
-    const eyeX = s * 0.253
-    h.ball(0xf0e7d8, eyeX, 0.025, 0.705, 0.132, 0.074, 0.042, 0, 0.289 * s)
-    h.ball(0x67422b, eyeX - 0.007 * s, 0.021, 0.745, 0.056, 0.06, 0.019, 0, 0.289 * s)
-    h.ball(0x1f1711, eyeX - 0.007 * s, 0.016, 0.759, 0.036, 0.043, 0.012, 0, 0.289 * s)
-    h.ball(0xf9efdd, eyeX - 0.022, 0.04, 0.769, 0.01)
-    h.tube(0x71412a, 0.015, [
-      [s * 0.124, 0.031, 0.746],
-      [s * 0.219, 0.094, 0.741],
-      [s * 0.316, 0.089, 0.698],
-      [s * 0.387, 0.044, 0.654],
-    ])
-    h.tube(0xc48662, 0.013, [
-      [s * 0.141, -0.019, 0.744],
-      [s * 0.255, -0.064, 0.723],
-      [s * 0.371, -0.014, 0.663],
-    ])
-    h.tube(hair, 0.034, [
-      [s * 0.126, 0.184, 0.755],
-      [s * 0.291, 0.243, 0.702],
-      [s * 0.435, 0.2, 0.604],
-    ])
-    h.ball(0xb87251, s * 0.095, -0.215, 0.812, 0.068, 0.051, 0.074)
-    h.ball(0x7d452e, s * 0.079, -0.239, 0.863, 0.028, 0.017, 0.023)
-  }
-  h.ball(skin, 0, -0.044, 0.762, 0.09, 0.212, 0.098, -0.294)
-  h.ball(0xd4956d, 0, -0.178, 0.859, 0.112, 0.095, 0.093)
-  h.tube(0x603b2e, 0.016, [
-    [-0.153, -0.404, 0.716],
-    [-0.063, -0.417, 0.733],
-    [0.076, -0.413, 0.731],
-    [0.154, -0.385, 0.719],
-  ])
-  h.ball(0xc58565, 0, -0.446, 0.708, 0.124, 0.029, 0.024)
-  if (guest) {
-    for (const s of [-1, 1]) {
-      const loop = []
-      for (let j = 0; j <= 14; j++)
-        loop.push([s * 0.268 + 0.185 * cos((j * PI) / 7), 0.025 + 0.161 * sin((j * PI) / 7), 0.821])
-      h.tube(0x2d2319, 0.016, loop)
-      h.tube(0x2d2319, 0.013, [
-        [s * 0.451, 0.024, 0.814],
-        [s * 0.687, 0.058, 0.429],
-        [s * 0.719, 0.068, 0.014],
-      ])
-    }
-    h.tube(0x211823, 0.018, [
-      [-0.078, 0.096, 0.825],
-      [0, 0.115, 0.849],
-      [0.078, 0.096, 0.825],
-    ])
-    h.ball(hair, 0, 0.563, 0.012, 0.729, 0.471, 0.723)
-    for (let i = 0; i < 6; i++)
-      h.ball(hair, -0.317 + i * 0.151, 0.633 + 0.037 * sin(i), 0.426, 0.335, 0.233, 0.174, 0, 0, 0.394)
-  } else {
-    for (const s of [-1, 1]) {
-      h.ball(hair, 0.108 * s, -0.328, 0.741, 0.137, 0.046, 0.044, 0, 0.12 * s, -0.154 * s)
-      for (let k = 0; k < 3; k++)
-        h.tube(0x382115, 0.009, [
-          [0.019 * s, -0.291 - 0.017 * k, 0.789],
-          [0.156 * s, -0.312 - 0.018 * k, 0.781],
-          [0.24 * s, -0.326 - 0.021 * k, 0.742],
-        ])
-    }
+  head.scale.set(0.559, 0.609, 0.592)
+  head.position.y = 2.315
+  const expression = portrait(head, guest, batch, grain)
+  if (!guest) {
     // Pleated toque with a turned cotton band and soft, slightly tilted crown.
     const hat = batch(head, clothMat)
     hat.add(
@@ -917,9 +829,10 @@ export function createChef(role) {
       0,
       0
     )
-    hat.finish()
+    const cap = hat.finish()
+    cap.scale.set(0.94, 0.81, 1.03)
+    cap.position.y = 0.07
   }
-  h.finish()
   const arms = [-1, 1].map((s) => {
     const pivot = group(body, s * 0.852, 1.47, -0.015)
     const b = batch(pivot)
@@ -948,6 +861,7 @@ export function createChef(role) {
   function update(t, action = 'idle') {
     const spill = typeof action === 'number' ? T.MathUtils.clamp(action, 0, 1) : 0
     const panic = action === 'panic' || action === 'spill'
+    expression(t, panic, spill)
     const chop = action === 'chop'
     const serve = action === 'serve'
     const dip = sin(spill * PI)

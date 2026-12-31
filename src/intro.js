@@ -1,10 +1,13 @@
 import * as T from 'three'
 import { createChef, propBatch } from './actors.js'
+import { checkpoints } from './level.js'
 import { atlasTexture } from './materials.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const { PI, sin, cos } = Math
 const V = (...arg) => new T.Vector3(...arg)
+const clampDistance = (camera) =>
+  T.MathUtils.clamp(1.99 / (camera.aspect * Math.tan((camera.fov * PI) / 360)), 5.54, 7.51)
 const { lerp, smoothstep } = T.MathUtils
 const teal = 0x23423f,
   steel = 0xc5cac5,
@@ -178,6 +181,10 @@ export function createIntro(scene, actors) {
       return ''
     }
     root.visible = true
+    if (camera.zoom !== 1) {
+      camera.zoom = 1
+      camera.updateProjectionMatrix()
+    }
     const phase = (a, b) => smoothstep(t, a, b)
     const tilt = phase(2.25, 3.59),
       recover = phase(3.77, 4.68)
@@ -188,9 +195,10 @@ export function createIntro(scene, actors) {
     const watch = phase(4.58, 6.34)
     chef.update(t, 'idle')
     chef.root.position.set(0, -6, -12.346 + watch * 1.133 + 2.606 * sweep - 5 * retract)
-    chef.head.rotation.x = 0.129 + 0.133 * phase(0, 2.27) + 0.28 * tilt + 0.187 * watch
-    chef.head.rotation.y = 0.09 * sin(t * 3.27) + 0.35 * sin(PI * phase(3.71, 5.58))
-    chef.head.rotation.z = 0.143 * sin(t * 2) + 0.235 * surprise
+    chef.head.rotation.x = 0.072 + 0.085 * phase(0, 2.27) + 0.19 * tilt + 0.088 * watch
+    chef.head.rotation.y =
+      0.065 * sin(t * 3.27) - 0.37 * sin(PI * phase(1.28, 2.61)) + 0.35 * sin(PI * phase(3.71, 5.58))
+    chef.head.rotation.z = 0.084 * sin(t * 2) + 0.185 * surprise
     chef.body.rotation.x = 0.012 + 0.092 * tilt + 0.142 * watch
     chef.body.rotation.z = -0.083 * surprise
     for (let i = 0; i < 2; i++) {
@@ -231,23 +239,25 @@ export function createIntro(scene, actors) {
         side = Math.sign(x)
       const spill = phase(2.47 + i * 0.039, 3.64 + i * 0.039),
         flip = phase(2.55 + i * 0.039, 3.84 + i * 0.039)
-      const drop = phase(7.862 + 0.14 * (i % 2), 10.032 + 0.112 * (i % 2))
+      const fallTime = T.MathUtils.clamp((t - 7.88 - 0.06 * (i % 2)) / 2.13, 0, 1)
+      const drop = fallTime * fallTime
+      const travel = 1 - (1 - fallTime) ** 1.45
       const settle = phase(10.009 + 0.11 * (i % 2), 10.578 + 0.112 * (i % 2))
       const shake = sin(PI * spill)
-      const tumble = 2 * PI * (flip + drop)
+      const tumble = 2 * PI * (flip + fallTime)
       const roll = hero ? 0 : phase(10.56, 13.57)
       const centre = hero ? (i === 0 ? 0.69 : 1.145) : 0
       const desk = V(x, r + 0.015, z).applyMatrix4(tray.matrixWorld)
       const bounce = 0.179 * sin(PI * settle)
       const landZ = hero ? -5.863 : -6.065 + z * 0.918
-      const finalZ = hero ? 2.5 : 2.095 + sin(i * 3.931) * 2.241
+      const finalZ = hero ? checkpoints[0].z : 4.25 + sin(i * 3.931) * 1.24
       obj.position.set(
         lerp(lerp(desk.x, land, spill), final, drop) + roll * side * (5.48 - Math.abs(final)),
-        lerp(lerp(desk.y, 0.367 + r, spill) + shake * (hero ? 0.891 : 1.44), -3.597 + r, drop) +
-          1.172 * sin(drop * PI) +
+        lerp(lerp(desk.y, 0.367 + r, spill) + shake * (hero ? 0.891 : 1.44), checkpoints[0].y + r, drop) +
+          0.641 * sin(fallTime * PI) +
           bounce +
           centre * (1 - cos(tumble)),
-        lerp(lerp(desk.z, landZ + 2.133 * shove, spill), finalZ, drop) - centre * sin(tumble)
+        lerp(lerp(desk.z, landZ + 2.133 * shove, spill), finalZ, travel) - centre * sin(tumble)
       )
       obj.rotation.set(
         tray.rotation.x * (1 - spill) + tumble,
@@ -268,62 +278,101 @@ export function createIntro(scene, actors) {
       }
     }
     // Opening push-in, spill, reaction, sweep, then follow to the bin.
+    const portrait = 1 - smoothstep(camera.aspect, 0.54, 1.28)
     const shot = (x, y, z, tx, ty, tz, angle) => {
       const target = V(tx, ty, tz)
       const adjust =
-        (Math.tan((angle * PI) / 360) / Math.tan((camera.fov * PI) / 360)) * Math.max(1, 1.43 / camera.aspect)
+        (Math.tan((angle * PI) / 360) / Math.tan((camera.fov * PI) / 360)) *
+        Math.max(1, (1.43 - 0.43 * portrait) / camera.aspect)
       camera.position.set(x, y, z).sub(target).multiplyScalar(adjust).add(target)
       camera.lookAt(target)
     }
+    // The lens rides with the two leads for the fall, then comes to rest at
+    // their eye level. All shots resolve in world space, even on a tall phone.
+    const mid = cast[0].obj.position.clone().lerp(cast[1].obj.position, 0.5)
     if (t < 2.48) {
-      const u = phase(0, 2.52)
-      shot(-1.225 - 1.672 * u, 6.13 - 0.29 * u, 3.078 - 2.874 * u, 0, 4.169 - 0.43 * u, -9.131, 47)
-      return '午餐高峰，新手厨师第一天上岗。'
+      const u = phase(0, 2.55)
+      shot(-1.47 + 3.72 * u, 7.15 - 0.88 * u, 1.38 - 1.7 * u, 0, 4.42 - 0.35 * u, -9.62, 45 - 3 * u)
+      camera.rotateZ(0.039 * (1 - u))
+      return '午餐高峰。小林第一天掌勺。'
     }
-    if (t < 3.88) {
-      const a = phase(2.54, 3.84)
-      shot(-4.839 + 2.456 * a, 4.712 - 1.931 * a, -0.667, 0, 3.421 - 2.293 * a, -8.329 + 2.16 * a, 43)
-      return '「哎呀，托盘！」'
+    if (t < 3.91) {
+      const a = phase(2.51, 3.89)
+      shot(
+        lerp(-5.45 + 3 * a, -2.69 + 1.49 * a, portrait),
+        mid.y + 2.52 - 0.74 * a,
+        mid.z + 5.28,
+        mid.x,
+        mid.y + 0.86,
+        mid.z,
+        47
+      )
+      camera.rotateZ(-0.124 * sin(PI * a))
+      return '“当心！”'
     }
     if (t < 5.48) {
-      shot(0.26 - 0.494 * phase(3.88, 5.43), 1.731, -1.436, 0, 1.43, -5.939, 40)
-      return '「面包，我们好像掉错地方了……」'
+      const u = phase(3.91, 5.46)
+      shot(-0.96 + 1.28 * u, 1.95 - 0.43 * u, -0.65 + portrait, 0, 1.44, -5.93, 38)
+      return '“他看见咱们了吗？”'
     }
-    if (t < 8.08) {
+    if (t < 8.04) {
       shot(
-        8.071,
-        5.574 - 0.886 * sweep,
-        -0.244 + 2.919 * sweep,
+        lerp(6.96 - 2.6 * sweep, 2.54 - 1.82 * sweep, portrait),
+        4.48 - 2.26 * sweep,
+        -0.384 + 2.97 * sweep,
         0,
-        2.031 - 1.445 * sweep,
-        -7.239 + 2.97 * sweep,
-        44
+        2.34 - 1.03 * sweep,
+        -7.24 + 3.13 * sweep,
+        47
       )
-      return '「这盘得重做。先把洒出来的扫掉吧！」'
+      return '“掉台下的都扔了！出餐，快！”'
     }
-    if (t < 10.59) {
-      const a = phase(7.94, 10.102)
+    if (t < 9.35) {
+      // Match the edge of the counter to the curved rim, then follow the fall.
+      const a = phase(8.04, 9.35)
+      // Keep the camera under the ceiling. Widen the lens in portrait
+      // so the actors at the lip remain visible on both aspect ratios.
+      camera.position.set(1.5 - 2 * a, 13.78 - 6.6 * a, 2.8 + 2.7 * a)
+      camera.zoom =
+        (Math.tan((camera.fov * PI) / 360) / Math.tan((PI * 36) / 180)) * Math.min(1, camera.aspect * 1.6)
+      camera.updateProjectionMatrix()
+      camera.lookAt(0, -5.2, 0)
+      camera.rotateZ(0.14 - 0.34 * a)
+      return '“等等！那是垃圾桶——”'
+    }
+    // In a tall viewport the dolly would pass through a side shelf or
+    // expose the outside of the drum. Use a raised, centred follow shot.
+    if (camera.aspect < 0.92) {
+      const arm = clampDistance(camera)
+      const rise = phase(11.85, 14)
+      const beforeLanding = 1 - phase(9.35, 10.57)
+      camera.position.set(
+        -0.34 + 0.33 * rise,
+        mid.y + 3.06 + 1.97 * rise + beforeLanding,
+        mid.z + arm + 0.46 * rise
+      )
+      camera.lookAt(mid.x, mid.y + 1.78 + 0.27 * rise, mid.z - 1.65 * rise)
+      if (t < 10.57) return '“等等！那是垃圾桶——”'
+    } else if (t < 10.57) {
+      const u = phase(8.04, 10.09)
+      const aim = mid.y + 1
+      shot(1.36 - 1.99 * u, aim + 2.77 - 2.49 * u, mid.z + 5.61, mid.x, aim, mid.z, 48)
+      camera.rotateZ(0.106 * sin(2 * PI * u))
+      return '“等等！那是垃圾桶——”'
+    }
+    const pull = phase(11.85, 14)
+    const y = checkpoints[0].y,
+      z = checkpoints[0].z
+    if (camera.aspect >= 0.92)
       shot(
-        -1.02 + 1.299 * a,
-        2.481 - 4.521 * a,
-        3.331 + 5.406 * a,
+        -1.12 + 1.12 * pull,
+        y + 1.53 + 2.79 * pull,
+        z + 5.71 + 1.08 * pull,
         0,
-        1.231 - 3.979 * a + 0.75 * sin(PI * a),
-        -3.462 + 5.962 * a,
-        43
+        y + 0.95 + 0.26 * pull,
+        z - 2.11 * pull,
+        43 + 10 * pull
       )
-      return '「等等！那是垃圾桶啊——」'
-    }
-    const pull = phase(12.088, 14)
-    shot(
-      -0.971 + 0.971 * pull,
-      -2.12 + 3.63 * pull,
-      7.682 + 2.372 * pull,
-      0,
-      -2.581 + 0.238 * pull,
-      2.41 - 2.135 * pull,
-      42
-    )
-    return t < 12.14 ? '「咱俩还能上桌吗？」' : '「能！一起爬出去，回到餐盘上！」'
+    return t < 12.18 ? '“这辈子，还有机会上桌吗？”' : '“趁他们还没开饭。”'
   }
 }

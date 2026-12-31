@@ -2,7 +2,18 @@
 
 **Platebound** 是一款双人分屏 3D 合作解谜 Demo。午餐高峰，一个新手厨师打翻托盘，把面包和挂面扫进垃圾桶。两位玩家从桶底出发，在同一张地图里爬上灶台、搭桥、钻管道、躲开扫帚，赶在出餐前回到餐盘。
 
-![木锅铲机关的分屏实机画面](docs/spatula.jpg)
+![新手厨师端着托盘](docs/intro.jpg)
+
+## 2.0 版实机画面
+
+两人从高高的桶沿坠落，在桶底醒来。玩家可以分别拖动画面寻找下一个落脚点。第一次爬到外面时，镜头拉远，短暂合并两人的视野。按键或点画面可提前结束全景镜头。
+
+| 从案台落入深桶 | 逃出桶口后的厨房 |
+| --- | --- |
+| ![俯视深桶](docs/bucket.jpg) | ![后厨全景](docs/vista.jpg) |
+| ![双人分屏探索桶底](docs/bin.jpg) | ![桶壁中层](docs/tray.jpg) |
+
+以上画面由游戏场景直接渲染，隐藏了界面。游戏里的开场和厨房全景使用同一张连续地图。
 
 ## 开始游戏
 
@@ -31,7 +42,9 @@
 | 回到当前存档点 | R | R | R |
 | 暂停 / 选择已抵达的存档点 | Esc | Esc | Esc |
 
-面包按 Q 循环切换正常、折叠和卷曲。吸水会增重，滚轮可以挤水，烘烤和冷冻作用于整片。挂面按 L 循环选择前端、中段、后端和全身。留意头顶路标、两侧状态栏和屏幕下方的互动提示。向前移动即朝厨房深处走。跳上罐头时，按着前进键，每次落稳再起跳。
+面包按 Q 循环切换正常、折叠和卷曲。吸水会增重，滚轮可以挤水，烘烤和冷冻作用于整片。挂面按 L 循环选择前端、中段、后端和全身。拖动各自视野的空白处可以环顾四周，松手后镜头自动回正。
+
+同一浏览器首次开局会显示约五秒的基础操作说明。吸水、局部受热、烘烤、切分和冷冻在第一次进入对应区域时各介绍一次。平时只显示地点、角色状态和短暂的存档反馈。想复习操作可在暂停菜单中打开「操作指南」。
 
 八个自动存档点分布在一张连续地图里。失足会把失误的角色送回落脚点，主动回溯会重置两人的机关进度。同屏模式将到过的最远存档点保存在浏览器中。联机房间把进度保存在进程内存里，离开房间或停服后不保留。
 
@@ -75,13 +88,13 @@ npm start
 
 渲染采用 Three.js 和 WebGL 2。双视口共享地图，分别跟踪角色，独立采样景深。面包使用可变形切片网格，挂面按身体部位曲线变形。机关和通道采用固定规则和轨迹。共享模拟每秒更新 60 次。联机时服务端处理按键和碰撞，每秒发送 20 次快照，客户端插值显示角色动作。
 
-- `src/level.js` 和 `src/sim.js` 定义平台、角色状态、碰撞、机关和提示。
-- `src/actors.js`、`src/kitchen.js`、`src/counters.js`、`src/finale.js` 构建角色和后厨。
+- `src/level.js` 和 `src/sim.js` 定义平台、角色状态、碰撞、机关和存档。
+- `src/actors.js`、`src/bin.js`、`src/kitchen.js`、`src/pantry.js`、`src/counters.js`、`src/machinery.js`、`src/finale.js` 构建角色和后厨。
 - `src/intro.js`、`src/view.js`、`src/lens.js` 负责电影镜头、第三人称跟随和画面后期。
 - `src/main.js`、`src/touch.js`、`src/sfx.js` 和 `server.js` 负责输入、触屏、菜单、音效和联机。
 
-详见[谜题解法与验收说明](docs/QA.md)。实机截图包括[开场](docs/intro.jpg)、[垃圾桶](docs/bin.jpg)、[砧板](docs/board.jpg)和[出餐前的扫帚](docs/chefs.jpg)。
+详见[谜题解法与验收说明](docs/QA.md)。实机截图包括[坠落](docs/fall.jpg)、[木锅铲](docs/spatula.jpg)、[烤箱](docs/oven.jpg)、[砧板](docs/board.jpg)和[出餐前的扫帚](docs/chefs.jpg)。
 
 ## 美术与声音
 
-菜单主画面和材质图集为本项目生成。实机角色、厨具与动画由代码搭建。音乐为 Sound 生成的原创器乐，动作音效由 Web Audio 合成。中文标题使用 Ma Shan Zheng 子集，许可见 [OFL](public/OFL.txt)。Three.js 的 MIT 许可见 [THREE-LICENSE](public/THREE-LICENSE.txt)，ws 许可见 [WS-LICENSE](docs/WS-LICENSE.txt)。
+菜单主画面和材质图集为本项目生成。厨师与客人的面部网格基于 MakeHuman 发布的 CC0 数据，详见[模型来源](docs/SCULPT.md)。其余实机角色、厨具与动画由代码搭建。音乐为 Sound 生成的原创器乐，动作音效由 Web Audio 合成。中文标题使用 Ma Shan Zheng 子集，许可见 [OFL](public/OFL.txt)。Three.js 的 MIT 许可见 [THREE-LICENSE](public/THREE-LICENSE.txt)，ws 许可见 [WS-LICENSE](docs/WS-LICENSE.txt)。

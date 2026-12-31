@@ -496,11 +496,8 @@ td:first-child {
   right: 0;
 }
 .identity,
-.tip,
 #location,
-#note,
-.keybar,
-.tag {
+#note {
   position: absolute;
   display: flex;
   gap: 0.55em;
@@ -509,9 +506,7 @@ td:first-child {
   white-space: nowrap;
 }
 .identity,
-.tip,
-#location,
-.tag {
+#location {
   background: #111714bb;
   box-shadow: 0 4px 10px #071b2033;
   border-radius: 0.3em;
@@ -541,9 +536,7 @@ td:first-child {
 }
 #pause,
 #location,
-#note,
-.tip,
-.keybar {
+#note {
   left: 50%;
   translate: -50%;
 }
@@ -568,50 +561,6 @@ td:first-child {
 }
 #note:empty {
   display: none;
-}
-.keybar {
-  bottom: 3.5%;
-  font-size: 0.84em;
-  text-shadow: 0 1px 4px #000;
-  gap: 1em;
-}
-.keybar span {
-  display: flex;
-  align-items: center;
-  gap: 0.25em;
-}
-.tip {
-  bottom: 9%;
-  border-bottom: 2px solid var(--accent);
-  max-width: 95%;
-  white-space: normal;
-  text-align: center;
-  text-wrap: balance;
-  line-height: 1.45;
-}
-.tip kbd {
-  background: var(--accent);
-  color: var(--ink);
-  text-shadow: none;
-  border: none;
-  margin: 0 0.4em;
-}
-.tag {
-  font-size: 0.94em;
-  background: #151815da;
-  color: var(--accent);
-  padding: 0.35em 0.8em;
-  transform: translate(-50%, -100%);
-  text-shadow: 0 1px 3px #000;
-  will-change: transform;
-}
-.tag:after {
-  content: '';
-  bottom: -0.43em;
-  position: absolute;
-  border: 0.5em solid transparent;
-  border-bottom: none;
-  border-top: 0.5em solid var(--accent);
 }
 #demobar {
   position: absolute;
@@ -676,7 +625,6 @@ td:first-child {
     top: 2%;
   }
   .identity span,
-  .keybar,
   footer {
     display: none;
   }
@@ -686,11 +634,6 @@ td:first-child {
   #location {
     font-size: 0.88em;
     top: 8%;
-  }
-  .tip {
-    width: 93%;
-    bottom: 12%;
-    padding: 0.46em 0.5em;
   }
   .version {
     display: none;
@@ -702,12 +645,6 @@ td:first-child {
 @media (max-height: 550px) and (orientation: landscape) {
   #hud {
     font-size: 11px;
-  }
-  .keybar {
-    display: none;
-  }
-  .tip {
-    bottom: 5%;
   }
   .start {
     width: min(38vw, 64vh);
@@ -970,7 +907,9 @@ html.touch #modal hr {
 }
 
 /* Touch controls share the game camera's split, including after rotation. */
-.touch #world, .touch #hud, .touch #cinema {
+.touch #world,
+.touch #hud,
+.touch #cinema {
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -980,9 +919,6 @@ html.touch #modal hr {
   --top: max(8px, var(--safe-top));
   --bottom: max(14px, var(--safe-bottom));
   font-size: clamp(12px, 1.4vw, 16px);
-}
-.touch .keybar {
-  display: none;
 }
 .touch .identity {
   top: calc(var(--top) + 3px);
@@ -1013,20 +949,6 @@ html.touch #modal hr {
   height: 44px;
   font-size: 16px;
   background: #0c1714b5;
-}
-.touch .tip {
-  width: max-content;
-  max-width: 94%;
-  top: calc(var(--top) + 41px);
-  bottom: auto;
-  padding: 4px 11px;
-  border-bottom-width: 1px;
-  font-size: 1.03em;
-}
-.touch .tip kbd {
-  color: #0c211c;
-  height: 1.5em;
-  margin: 0 0.1em 0 0;
 }
 .touch #note {
   top: 50%;
@@ -1061,7 +983,8 @@ html.touch #modal hr {
   --right: var(--edge);
   left: 50%;
 }
-.stick, #touch button {
+.stick,
+#touch button {
   touch-action: none;
   pointer-events: auto;
   position: absolute;
@@ -1070,7 +993,9 @@ html.touch #modal hr {
   padding: 0;
   border: 1px solid var(--accent);
   border-radius: 50%;
-  box-shadow: 0 2px 9px #100a0640, inset 0 0 10px #ffd58c12;
+  box-shadow:
+    0 2px 9px #100a0640,
+    inset 0 0 10px #ffd58c12;
   background: #06131199;
   color: #fff8e9;
 }
@@ -1086,7 +1011,9 @@ html.touch #modal hr {
   aspect-ratio: 1;
   background: var(--accent);
   opacity: 0.86;
-  box-shadow: 0 2px 8px #0c080660, inset 0 0 0 3px #fff3;
+  box-shadow:
+    0 2px 8px #0c080660,
+    inset 0 0 0 3px #fff3;
   border-radius: 50%;
   pointer-events: none;
 }
@@ -1120,15 +1047,19 @@ html.touch #modal hr {
 #touch .pressed {
   opacity: 1;
   border-color: white;
-  box-shadow: 0 0 0 3px #ffffffe0, 0 0 16px var(--accent);
+  box-shadow:
+    0 0 0 3px #ffffffe0,
+    0 0 16px var(--accent);
 }
 @media (orientation: portrait) {
-  .touch .side, .pad {
+  .touch .side,
+  .pad {
     width: 100%;
     height: 50%;
     bottom: auto;
   }
-  .touch .noodle, .pad[data-player='1'] {
+  .touch .noodle,
+  .pad[data-player='1'] {
     left: 0;
     top: 50%;
     --top: 8px;
@@ -1163,10 +1094,105 @@ html.touch #modal hr {
   .touch #hud {
     --bottom: max(7px, var(--safe-bottom));
   }
-  .touch .tip {
-    top: calc(var(--top) + 36px);
-  }
   .pad {
     --unit: 44px;
+  }
+}
+
+/* Let the set carry the scene. Only the initial lesson occupies the play area. */
+#lesson {
+  position: absolute;
+  bottom: max(6.5%, 48px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 13px 32px;
+  max-width: 91%;
+  width: max-content;
+  display: grid;
+  justify-items: center;
+  gap: 0.45em;
+  background: linear-gradient(90deg, transparent, #0c1416df 8%, #0c1416df 92%, transparent);
+  font-weight: 500;
+  font-size: clamp(14px, 1.09vw, 20px);
+  line-height: 1.55;
+  text-align: center;
+  animation: arrive 0.38s both;
+}
+#lesson b {
+  color: #fcd398;
+  font-weight: 600;
+}
+#lesson kbd {
+  border-color: #f1dfbf80;
+  margin: 0 0.12em 0 0.44em;
+}
+#hud {
+  background: linear-gradient(180deg, #0b121556 0%, transparent 14%, transparent 84%, #16090526 100%);
+}
+#hud #division {
+  background: #101519;
+  width: 2px;
+}
+#hud .identity,
+#hud #location,
+#hud #note {
+  border: none;
+  text-shadow: 0 2px 5px #110902;
+  backdrop-filter: none;
+  box-shadow: none;
+  background: linear-gradient(90deg, #0c1012a8, #0c10126e 85%, transparent);
+  letter-spacing: 0.07em;
+  border-radius: 0;
+}
+#hud #location {
+  background: linear-gradient(90deg, transparent, #0a1114b8 20%, #0a1114b8 80%, transparent);
+  font-size: 0.93em;
+  letter-spacing: 0.13em;
+}
+#hud .identity b {
+  background: none;
+  color: var(--accent);
+  padding: 0.12em 0.35em;
+  border-left: 2px solid;
+  text-shadow: inherit;
+}
+#hud .identity span {
+  padding-right: 0.45em;
+}
+#hud #pause {
+  background-color: #0a111475;
+  border-color: #f8e5ba5e;
+}
+.touch #hud #lesson {
+  top: calc(52px + var(--top));
+  bottom: auto;
+  font-size: clamp(12px, 1.45vw, 16px);
+  padding: 6px 16px;
+  gap: 1px;
+}
+@media (orientation: portrait) {
+  .touch #hud #lesson {
+    top: 50%;
+    translate: -50% -50%;
+  }
+  .touch #hud #division {
+    width: 100%;
+    height: 2px;
+  }
+}
+#panorama {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-block: 7vh solid #071011;
+  background: transparent;
+  padding: 0;
+  transform: none !important;
+  animation: iris 0.46s ease-out;
+}
+@keyframes iris {
+  from {
+    border-block-width: 0;
   }
 }

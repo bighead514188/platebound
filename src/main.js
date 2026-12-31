@@ -1,5 +1,5 @@
 import { replay } from './replay.js'
-import { createGame, step, rewind, hint, prompt, sectionNames } from './sim.js'
+import { createGame, step, rewind, sectionNames } from './sim.js'
 import { checkpoints } from './level.js'
 import { icon } from './icons.js'
 import { createTouch } from './touch.js'
@@ -36,6 +36,12 @@ const save = (key, value) => {
 Object.assign(config, read('options', {}))
 let best = Math.min(checkpoints.length - 1, Math.max(0, Number(read('best', 0)) || 0))
 let demo = null
+let vista = null
+let firstLook = false
+let lessonEnd = 0
+const learned = new Set(read('lessons2', []))
+const lesson = $('#lesson')
+const panorama = $('#panorama')
 let view,
   loading,
   selection = 0,
@@ -200,22 +206,20 @@ function guide(returnTo) {
   ]
   const instructions = touch
     ? '<p>拖动左侧摇杆移动，同时点右侧按钮跳跃或互动。面包点「变形」折叠或卷起，挂面点「选段」切换要煮软或烘硬的部位。</p>' +
-      '<p>竖屏上下分屏，横屏左右分屏。同屏时可同时操控两人，联机时各自控制一人。点右上角暂停可回溯存档。</p>'
+      '<p>竖屏上下分屏，横屏左右分屏。拖动画面空白处可环顾四周。点右上角暂停可回溯存档。</p>'
     : '<table><tr><th></th><th>面包 · 1P</th><th>挂面 · 2P</th></tr>' +
       rows
         .map(([title, a, b]) => '<tr><td>' + title + '</td><td>' + kbd(a) + '</td><td>' + kbd(b) + '</td></tr>')
         .join('') +
       '</table><p>面包能折叠、卷曲，吸水后更重。挂面能选择前端、中段、后端或全身，在火焰和水汽旁改变软硬。</p>' +
-      '<hr><p>联机时双方均用左侧按键，各控制一人。<br>' +
+      '<hr><p>拖动各自画面可环顾四周。联机时双方均用左侧按键，各控制一人。<br>' +
       kbd('R') +
       ' 回溯当前存档　' +
       kbd('Esc') +
       ' 暂停</p>'
   panel(
     '操作指南',
-    instructions +
-      button('done', '知道了', true) +
-      (returnTo ? '' : button('show', '观看通关演示 · 含剧透')),
+    instructions + button('done', '知道了', true) + (returnTo ? '' : button('show', '观看通关演示 · 含剧透')),
     returnTo
   )
   if (!returnTo) $('#show').onclick = () => prepare(() => start(0, true, true))
@@ -238,6 +242,8 @@ function disconnect() {
   room = ''
 }
 function home() {
+  stopVista()
+  sfx.ambience('off')
   close()
   disconnect()
   release()
@@ -276,6 +282,9 @@ function start(cp = 0, movie = true, automatic = false) {
   menu.hidden = true
   paused = false
   unlocked = cp
+  firstLook = cp === 0
+  stopVista()
+  lesson.hidden = true
   phase = movie ? 'intro' : 'play'
   state = createGame(cp)
   prevCP = cp
@@ -292,20 +301,7 @@ function start(cp = 0, movie = true, automatic = false) {
       pad.hidden = role !== null && Number(pad.dataset.player) !== role
     }
   }
-  for (let i = 0; i < 2; i++) {
-    const b = bindings[role === null ? i : 0]
-    sides[i].querySelector('.keybar').innerHTML =
-      role === null || role === i
-        ? [
-            [b.move, '移动'],
-            [b.jump, '跳'],
-            [b.act, '互动'],
-            [b.skill, i ? '选段' : '变形'],
-          ]
-            .map(([k, v]) => '<span>' + kbd(k) + v + '</span>')
-            .join('')
-        : '搭档视角'
-  }
+  if (!movie) welcome()
 }
 $('#local').onclick = () => {
   if (best < 1) return prepare(() => start())
@@ -321,6 +317,7 @@ $('#local').onclick = () => {
   $('#fromStart').onclick = () => prepare(() => start())
 }
 function skip() {
+  welcome()
   cinema.hidden = true
   hud.hidden = false
   phase = 'play'
@@ -405,6 +402,7 @@ function togglePause(value) {
 }
 function setPause(value) {
   paused = value
+  if (paused) sfx.ambience('off')
   release()
   close()
   if (paused) pausePanel()
@@ -426,7 +424,7 @@ function pausePanel() {
   panel(
     '冒险暂停',
     '<p>' +
-      checkpoints[state.cp].goal +
+      checkpoints[state.cp].title +
       '</p>' +
       button('resume', '继续冒险', true) +
       button('saves', '回溯存档点') +
@@ -467,6 +465,7 @@ $('#pause').onclick = () => togglePause(true)
 $('#demobar').onclick = home
 function victory() {
   phase = 'won'
+  sfx.ambience('off')
   const n = Math.round(state.time)
   panel(
     '成功上桌！',
@@ -481,9 +480,7 @@ function victory() {
   $('#home').onclick = home
 }
 
-for (const s of sides)
-  s.innerHTML =
-    '<div class="identity"></div><div class="tag"></div><div class="tip"></div><div class="keybar"></div>'
+for (const s of sides) s.innerHTML = '<div class="identity"></div>'
 const softNames = ['硬直', '前端软', '中段软', '前中软', '后端软', '两端软', '中后软', '全软']
 function status(p, i) {
   const surface = { frozen: '冰冻', baked: '烘硬' }[p.hard]
@@ -491,22 +488,74 @@ function status(p, i) {
   if (i) return (surface || softNames[p.soft]) + ' · 选' + sectionNames[p.section]
   return [p.wet ? '吸水' : surface, shape].filter(Boolean).join(' · ') || '松软'
 }
+// Abilities are explained once when the material first appears. No objective
+// text, suggested input, waypoint or puzzle state is consulted by this layer.
+const discoveries = {
+  1: ['吸水', '面包遇水会变重，跳跃高度也会改变。'],
+  2: ['软硬', '挂面可分段受热。湿热让它变软，干热让它变硬。'],
+  3: ['烘烤', '面包受热后会整体变硬，暂时无法变形。'],
+  4: ['切分', '切下的部分也有重量。'],
+  5: ['冷冻', '冻结会让身体变硬，在冰面上也更难停下。'],
+}
+function teach(html, seconds) {
+  lesson.innerHTML = html
+  lessonEnd = performance.now() + seconds * 1000
+  lesson.hidden = false
+}
+function welcome() {
+  if (demo || state.cp !== 0 || learned.has('controls')) return
+  const lines = touch
+    ? '<span>摇杆移动　右侧跳跃、互动</span><span>面包可折叠、卷曲　挂面可选段</span>'
+    : bindings
+        .slice(0, role === null ? 2 : 1)
+        .map(
+          (b, i) =>
+            '<span><b>' +
+            ((role ?? i) ? '挂面' : '面包') +
+            '</b> ' +
+            kbd(b.move) +
+            ' 移动 ' +
+            kbd(b.jump) +
+            ' 跳跃 ' +
+            kbd(b.act) +
+            ' 互动 ' +
+            kbd(b.skill) +
+            ((role ?? i) ? ' 选段' : ' 折叠/卷曲') +
+            '</span>'
+        )
+        .join('')
+  teach(lines, 5)
+  learned.add('controls')
+  save('lessons2', [...learned])
+}
+function stopVista() {
+  panorama.hidden = true
+  vista = null
+  lag = 0
+  release()
+}
+panorama.onclick = stopVista
 function updateHUD(s) {
-  label($('#location'), checkpoints[s.cp].title)
-  label($('#note'), performance.now() < stamped ? '✓　已存档　' + checkpoints[s.cp].goal : '')
+  hud.dataset.cp = String(s.cp)
+  label($('#location'), s.cp === 0 && s.players.some((p) => p.mid) ? '桶壁上方' : checkpoints[s.cp].title)
+  label($('#note'), sceneTime < stamped ? '✓ 已存档' : '')
+  if (!lesson.hidden && performance.now() >= lessonEnd) lesson.hidden = true
+  if (!demo && vista === null && lesson.hidden && discoveries[s.cp] && !learned.has(s.cp)) {
+    const [name, line] = discoveries[s.cp]
+    teach('<span><b>' + name + '</b>　' + line + '</span>', 3.75)
+    learned.add(s.cp)
+    save('lessons2', [...learned])
+  }
   s.players.forEach((p, i) => {
-    const names = touch
-      ? { jump: '跳跃', act: '互动', skill: i ? '选段' : '变形' }
-      : bindings[role === null ? i : 0]
+    const side = sides[i]
+    for (const axis of ['x', 'y', 'z']) {
+      const value = p[axis].toFixed(2)
+      if (side.dataset[axis] !== value) side.dataset[axis] = value
+    }
     const badge = i === 0 ? '面包' : '挂面'
     label(
-      sides[i].querySelector('.identity'),
+      side.querySelector('.identity'),
       '<b>' + (role === i ? '我' : i + 1 + 'P') + '</b> ' + badge + ' <span>' + status(p, i) + '</span>'
-    )
-    const text = prompt(s, i) || hint(s, i)
-    label(
-      sides[i].querySelector('.tip'),
-      '<div>' + text.replace(/\{(jump|act|skill)\}/g, (_, key) => kbd(names[key])) + '</div>'
     )
   })
 }
@@ -522,7 +571,18 @@ function feedback() {
       best = state.cp
       save('best', best)
     }
-    stamped = performance.now() + 2400
+    stamped = sceneTime + 1.4
+    if (firstLook && state.cp === 1) {
+      firstLook = false
+      panorama.hidden = false
+      vista = 0
+      release()
+      if (ws) {
+        previousInput = ''
+        send({ type: 'input', input: { x: 0, z: 0 } })
+      }
+      sfx.play('vista')
+    }
   }
 }
 const controls = [
@@ -560,6 +620,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     release()
     album.pause()
+    sfx.ambience('off')
     if (phase === 'play' && !paused && !ws && !state.won) setPause(true)
   } else if (!config.mute) album.play().catch(() => {})
 })
@@ -585,6 +646,11 @@ addEventListener('keydown', (e) => {
     return
   }
   if (phase !== 'play' || paused || state.won) return
+  if (vista !== null) {
+    e.preventDefault()
+    if (!e.repeat) stopVista()
+    return
+  }
   if (!e.repeat && k === 'Escape') {
     e.preventDefault()
     togglePause(true)
@@ -626,6 +692,20 @@ function frame(now) {
   const dt = Math.min(0.125, Math.max((now - current) / 1000, 0))
   current = now
   sceneTime += dt
+  sfx.ambience(
+    phase === 'intro'
+      ? introTime > 9
+        ? 'bin'
+        : 'kitchen'
+      : state.cp === 0
+        ? 'bin'
+        : state.cp === 3
+          ? 'oven'
+          : state.cp === 5
+            ? 'ice'
+            : 'kitchen',
+    dt
+  )
   if (phase === 'intro') {
     const was = introTime
     introTime += dt
@@ -642,6 +722,13 @@ function frame(now) {
     if (introTime >= 14) skip()
     return
   }
+  if (vista !== null) {
+    hud.hidden = true
+    vista += dt
+    view.render(state, sceneTime, dt, null, vista / 3.6)
+    if (vista >= 3.6 || state.cp !== 1) stopVista()
+    return
+  }
   if (ws) {
     const input = inputs(0)
     taps.clear()
@@ -654,13 +741,14 @@ function frame(now) {
     feedback()
   } else {
     lag += dt
-    while (lag >= 1 / 60) {
+    while (lag >= 1 / 60 && vista === null) {
       step(state, demo ? demo.next().value || [] : [inputs(0), inputs(1)], 1 / 60)
       feedback()
       taps.clear()
       lag -= 1 / 60
     }
   }
+  if (vista !== null) return
   updateHUD(state)
   view.render(ws ? interpolate(now) : state, sceneTime, dt)
   if (state.won) {
