@@ -1,3 +1,4 @@
+import { createAnnex } from './annex-view.js'
 import { createWorkshop } from './workshop.js'
 import { createMachinery } from './machinery.js'
 import { createPantry } from './pantry.js'
@@ -48,6 +49,16 @@ function footLevel(s, p) {
       y = Math.max(q.y, y)
   }
   for (const [id, r, h] of [
+    ['soak', 1.53, 0.16],
+    ['jug', 1.45, 0.16],
+    ['kettle', 1.24, 0.18],
+    ['dryPad', 1.09, 0.13],
+    ['fan', 1.49, 0.22],
+    ['basket', 1.42, 0.15],
+    ['frost', 2.32, 0.15],
+    ['ram', 1.25, 0.136],
+    ['clutch', 1.02, 0.14],
+    ['cage', 1.25, 0.097],
     ['pot', 1.94, 0.32],
     ['bowl', 1.3, 0.31],
     ['boil', 1.08, 0.28],
@@ -62,6 +73,7 @@ function footLevel(s, p) {
     ['steam', 1.09, 0.14],
     ['fire', 1.09, 0.14],
   ]) {
+    if (id === 'cage' && (s.flags.raised || s.players[1].flight?.kind === 'lift')) continue
     const q = spots[id]
     if (Math.hypot(p.x - q.x, p.z - q.z) < r) y = q.y + h
   }
@@ -117,6 +129,7 @@ export function createView(canvas, quality, touch = false) {
   const set = new T.Group()
   scene.add(set)
   const kitchen = createKitchen(set)
+  const annex = createAnnex(set)
   const counters = createCounters(set)
   const workshop = createWorkshop(set)
   const machinery = createMachinery(set),
@@ -283,7 +296,10 @@ export function createView(canvas, quality, touch = false) {
   }
   function track(r, p, i, s, t, dt, snap) {
     const { actor, drop, cam, look, follow, peek } = r
-    const ground = footLevel(s, p)
+    cam.userData.binTarget = follow
+    let ground = s.flags.riding ? p.y : footLevel(s, p)
+    if (p.floor === 'sluiceL' && Math.abs(p.x - 25) < 1.25 && p.z >= -2.5 && p.z <= 3) ground = p.y + 0.144
+    if (p.floor === 'carriage' || p.floor === 'carriageEnd' || s.flags.riding) ground = p.y + 0.117
     const height = p.ground && ground > p.y && ground - p.y < 0.5 ? ground : p.y
     actor.root.position.set(p.x, height, p.z)
     actor.root.rotation.y = p.yaw
@@ -308,6 +324,10 @@ export function createView(canvas, quality, touch = false) {
         r.wide = 0
       }
     }
+    if (s.flags.riding) {
+      r.target = Math.PI / 2
+      r.tilt = 0
+    }
     r.orbit += shortest(r.target - r.orbit) * (1 - Math.exp(-dt * (peek.held ? 19 : 7.3)))
     r.wide += ((r.overhead ? 1 : 0) - r.wide) * (1 - Math.exp(-dt * 6.8))
     const angle = r.baseFov + (climbing && p.y < -0.45 ? 8 : 0)
@@ -318,56 +338,95 @@ export function createView(canvas, quality, touch = false) {
     const mix = (x, y) => T.MathUtils.lerp(x, y, r.wide)
     let looking
     if (climbing) {
+      const high = s.flags.wound && !s.flags.ladder ? 1 : s.flags.ladder && p.y < -4.5 ? 0.6 : 0
+      r.bird = T.MathUtils.lerp(r.bird || 0, +high, a)
+      const bird = r.bird
       if (!peek.held) {
         peek.x *= Math.exp(-dt * 5)
         peek.y *= Math.exp(-dt * 5)
       }
       cam.position.set(
         follow.x * (0.98 + clamp((5 - Math.abs(p.x)) * 0.9, 0, 1) * 0.08),
-        follow.y + 3.54,
-        follow.z + (cam.aspect < 0.6 ? 7 : 5.25)
+        follow.y + 4.24 + bird * 3.27,
+        follow.z + (cam.aspect < 0.6 ? 7 : 5.25) - 2.31 * bird
       )
       looking = V(
-        follow.x * 0.66 + clamp(p.vx * 0.115, -0.53, 0.53) + peek.x,
+        follow.x * 0.84 + clamp(p.vx * 0.115, -0.53, 0.53) + peek.x,
         follow.y + 0.91 + peek.y,
-        follow.z - 1.58
+        follow.z - 1.58 + bird * 2.36
       )
     } else {
-      const room = s.cp === 2 || s.cp === 4 || s.cp === 6
+      const room = s.cp === 2 || s.cp === 4 || (s.cp >= 6 && s.cp <= 9)
+      const riding = s.flags.riding
+      const staging = s.cp === 6 || s.cp === 8
       const entry =
         s.cp === 6
-          ? (1 - T.MathUtils.smoothstep(Math.abs(p.x - 32), 2.8, 6)) * (1 - T.MathUtils.smoothstep(p.z, -8, -4))
-          : s.cp === 2
-            ? (1 - T.MathUtils.smoothstep(Math.abs(p.x), 1, 6)) * (1 - T.MathUtils.smoothstep(-p.z, 26, 29))
-            : s.cp === 4
-              ? (1 - T.MathUtils.smoothstep(Math.abs(p.z + 42), 1.5, 5.5)) *
-                (1 - T.MathUtils.smoothstep(p.x, 25, 28))
-              : 0
-      const dist = mix((cam.aspect < 0.6 ? 7 : 5.48) + entry * (s.cp === 6 ? 3.36 : 1.85), 6.35)
+          ? (1 - T.MathUtils.smoothstep(Math.abs(p.x - 32), 0.8, 6)) *
+            (1 - T.MathUtils.smoothstep(p.z, -10, -6))
+          : s.cp === 8
+            ? (1 - T.MathUtils.smoothstep(Math.abs(p.x - 7), 1, 6)) * (1 - T.MathUtils.smoothstep(p.z, 18, 21))
+            : s.cp === 9
+              ? (1 - T.MathUtils.smoothstep(Math.abs(p.x - 32), 2.8, 6)) *
+                (1 - T.MathUtils.smoothstep(p.z, 48, 52))
+              : s.cp === 2
+                ? (1 - T.MathUtils.smoothstep(Math.abs(p.x), 1, 6)) * (1 - T.MathUtils.smoothstep(-p.z, 26, 29))
+                : s.cp === 4
+                  ? (1 - T.MathUtils.smoothstep(Math.abs(p.z + 42), 1.5, 5.5)) *
+                    (1 - T.MathUtils.smoothstep(p.x, 25, 28))
+                  : 0
+      const dist = mix(
+        riding
+          ? i
+            ? 6.23
+            : 7.3
+          : (cam.aspect < 0.6 ? 7 : 5.48) + entry * (staging ? 4.33 : s.cp === 9 ? 3.36 : 1.85),
+        6.35
+      )
       const rise = mix(
-        (p.flight ? 5.5 : room ? 5.25 + entry * (s.cp === 6 ? 4.03 : 2.34) : s.cp === 5 ? 6.3 : 4.05) + r.tilt,
+        (riding
+          ? i
+            ? 12.45
+            : 5.8
+          : p.flight
+            ? 5.5
+            : room
+              ? 5.25 + entry * (staging ? 3.89 : s.cp === 9 ? 4.03 : 2.34)
+              : s.cp === 5
+                ? 6.3
+                : 4.05) + r.tilt,
         Math.min(25, 20.5 / Math.min(1, cam.aspect + 0.03))
       )
       const sx = Math.sin(r.orbit),
         sz = Math.cos(r.orbit)
-      const ahead = mix(1.82 + entry * 1.06, 0)
+      const ahead = mix(riding ? (i ? 3.75 : 2.16) : 1.82 + entry * 1.06, 0)
       // Pan toward the middle of the local courtyard when inspecting it.
       const pivot =
-        s.cp === 2
-          ? [0, -33]
-          : s.cp === 4
-            ? [29.5, -41.4]
-            : s.cp === 5
-              ? [32, -20.9]
-              : s.cp === 6
-                ? [32, -6]
-                : s.cp === 1
-                  ? [0, -16.2]
-                  : [follow.x, follow.z]
+        s.cp === 6
+          ? [32, -1]
+          : s.cp === 7
+            ? [14, 13]
+            : s.cp === 8
+              ? [10, 28]
+              : s.cp === 2
+                ? [0, -33]
+                : s.cp === 4
+                  ? [29.5, -41.4]
+                  : s.cp === 5
+                    ? [32, -20.9]
+                    : s.cp === 9
+                      ? [32, 50]
+                      : s.cp === 1
+                        ? [0, -16.2]
+                        : [follow.x, follow.z]
       const cx =
           follow.x +
-          mix(s.cp === 6 ? entry * (i ? 1 : -1) * 0.91 : 0, clamp(0.77 * (pivot[0] - follow.x), -6.4, 6.4)),
-        cz = follow.z + mix(0, clamp(0.77 * (pivot[1] - follow.z), -6.4, 6.4))
+          mix(s.cp === 9 ? entry * (i ? 1 : -1) * 0.91 : 0, clamp(0.77 * (pivot[0] - follow.x), -6.4, 6.4)),
+        cz =
+          follow.z +
+          mix(
+            riding ? (i ? (13 - follow.z) * 0.84 : (s.cart.z - follow.z) * 0.92) : 0,
+            clamp(0.77 * (pivot[1] - follow.z), -6.4, 6.4)
+          )
       cam.position.set(cx + sx * dist, follow.y + rise, cz + sz * dist)
       looking = V(
         cx - sx * ahead + clamp(p.vx * 0.12, -0.6, 0.6),
@@ -386,10 +445,11 @@ export function createView(canvas, quality, touch = false) {
     wasMovie = movieMode
     previousCP = s.cp
     lastTime = s.time
-    const bottom = !movieMode && s.players.every((p) => p.y < -5.6)
+    const bottom = movieMode ? introTime >= 9.35 : s.players.every((p) => p.y < -5.6)
     set.visible = !bottom
     if (set.visible) {
       kitchen(t, s)
+      annex(s, t)
       counters(s, t)
       workshop(s, t)
       pantry(s, t)

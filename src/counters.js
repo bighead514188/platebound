@@ -185,7 +185,7 @@ function platformsAndSteps(scene, updates) {
     root.userData.deck = p
     const wood = type === 'wood' || type === 'drawer' || id === 'spoon'
     const ice = type === 'ice',
-      floe = id.startsWith('ice')
+      floe = id.startsWith('ice') || id.startsWith('slide')
     const bridge = type === 'bridge' && id !== 'spoon'
     const g = group(root)
     const side = wood ? 0x88401e : ice ? 0x327a92 : 0x3c494e
@@ -220,12 +220,12 @@ function platformsAndSteps(scene, updates) {
     if (bridge) {
       const piston = group(scene, x, -5.9, z)
       for (const k of [-1, 1]) {
-        cyl(piston, teal, 0, 1.54, k * 1.48, 0.59, 3.08)
-        cyl(piston, brass, 0, 3.14, k * 1.48, 0.66, 0.2)
-        cyl(g, steel, 0, -3.49, k * 1.48, 0.42, 6.35)
+        cyl(piston, teal, 0, 1.54, k * (d / 2 - 0.59), 0.59, 3.08)
+        cyl(piston, brass, 0, 3.14, k * (d / 2 - 0.59), 0.66, 0.2)
+        cyl(g, steel, 0, -3.49, k * (d / 2 - 0.59), 0.42, 6.35)
         box(g, navy, k * (w / 2 - 0.14), -0.45, 0, 0.24, 0.77, d, 0.08)
         box(g, brass, k * (w / 2 - 0.14), -0.074, 0, 0.29, 0.14, d, 0.044)
-        box(g, steel, 0, -0.33, k * 1.48, w - 0.4, 0.34, 0.57, 0.06)
+        box(g, steel, 0, -0.33, k * (d / 2 - 0.59), w - 0.4, 0.34, 0.57, 0.06)
       }
       for (let i = -5; i <= 5; i++) {
         const t = (i * d) / 11

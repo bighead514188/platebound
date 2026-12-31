@@ -2,7 +2,9 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { atlasTexture } from './materials.js'
-import { binRadius, surfaces, spots } from './level.js'
+import { binClimb, binObstacles, binRadius, binStations } from './bin-level.js'
+const surfaces = Object.fromEntries(binClimb.map((q) => [q.id, q]))
+const spots = Object.fromEntries(binStations.map((q) => [q.id, q]))
 
 const { PI, sin, cos } = Math
 const { smoothstep, lerp } = T.MathUtils
@@ -150,7 +152,14 @@ function patina(film) {
   const atlas = atlasTexture(1)
   const stock = wrappers()
   const mat = new T.MeshStandardMaterial({ vertexColors: true, map: atlas, bumpMap: atlas, bumpScale: 0.023 })
+  const subject = { value: V() }
+  mat.onBeforeRender = (_, scene, camera) => {
+    const focus = camera.userData.binTarget
+    if (focus) subject.value.copy(focus)
+    else subject.value.copy(camera.position).sub(V(0, 4, 5.25))
+  }
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.subject = subject
     shader.uniforms.stock = { value: stock }
     shader.uniforms.story = film
     shader.vertexShader =
@@ -163,19 +172,26 @@ function patina(film) {
         paperUV = uv;`
       )
     shader.fragmentShader =
-      'uniform sampler2D stock; uniform bool story; uniform mat4 projectionMatrix; varying vec3 coating,eye; varying vec2 paperUV;\n' +
+      'uniform sampler2D stock; uniform bool story; uniform vec3 subject; varying vec3 coating,eye; varying vec2 paperUV;\n' +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           `
       // A separate sight line for each local player. The cardboard beneath
       // someone's feet stays solid even when their partner is five metres lower.
-      float reach = projectionMatrix[1][1] / projectionMatrix[0][0] < .6 ? 7. : 5.25;
-      float front = 1. - smoothstep(reach-.86, reach-.08, eye.z);
-      float nearLens = 1.-smoothstep(1.1, 3.5, eye.z);
-      float section = front*(1.-smoothstep(3.,3.45,eye.y));
-      float away = smoothstep(.72, 2.08, abs(eye.x));
-      float alpha = max(nearLens, section*(1.-away));
+      vec3 sight = cameraPosition-subject-vec3(0.,.88,0.);
+      vec3 dir = normalize(sight);
+      float along = dot(dir,eye);
+      float radius = length(eye-dir*along);
+      float gap = length(sight)-along;
+      float overlap = smoothstep(.36,1.4,gap);
+      float region = 1.-smoothstep(1.06,2.4,radius);
+      float alpha = max(1.-smoothstep(1.32,2.4,along),overlap*region);
+      alpha *= smoothstep(.13,.39,cameraPosition.y-eye.y-subject.y);
+      // During the drop the narrow portrait lens passes the near lip.
+      // Keep the opposite rim and every part of the crane shot intact.
+      vec3 p=cameraPosition-eye;
+      if (story && cameraPosition.y < 3. && p.z > 6.5 && p.y > -.49) discard;
       if (!story && cameraPosition.y < 12. && alpha>.001) {
         float dither = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))));
         if(dither<alpha) discard;
@@ -189,12 +205,12 @@ function patina(film) {
         tint *= texture2D(stock,(corner+.01+.98*paperUV)/vec2(3.,2.)).rgb;
       } else if(coating.b>1.5) tint = mix(vec3(.63),texture2D(map,vMapUv-vec2(.5)).rgb*3.1,.36);
       // Soft ambient occlusion around the rounded bottom and crate footprints.
-      vec3 p=cameraPosition-eye;
       float base = 1.-smoothstep(-10.4,-9.62,p.y);
       float edge = smoothstep(6.8,8.55,length(p.xz));
-      float tower = length(max(abs(p.xz-vec2(-4.35,-2.15))-vec2(1.47,1.21),vec2(0.)));
-      tower = min(tower,length(max(abs(p.xz-vec2(-1.25,-2.45))-vec2(1.43,1.13),vec2(0.))));
-      tower = min(tower,length(max(abs(p.xz-vec2(2.76,-2.31))-vec2(1.82,1.51),vec2(0.))));
+      vec2 stack = vec2(abs(p.x),p.z);
+      float tower=length(max(abs(stack-vec2(4.8,-2.75))-vec2(1.74,1.38),vec2(0.)));
+      tower=min(tower,length(max(abs(stack-vec2(0.,-2.75))-vec2(1.89,1.42),vec2(0.))));
+      tower=min(tower,length(max(abs(stack-vec2(4.9,1.05))-vec2(1.54,1.22),vec2(0.))));
       float shade=max(1.-smoothstep(0.,.63,tower),edge);
       diffuseColor.rgb *= tint * (1.-.49*base*shade);
       diffuseColor.rgb *= mix(vec3(.63,.77,.84),vec3(1.),smoothstep(-10.,-3.,p.y));
@@ -483,11 +499,14 @@ function cup(g, x, y, z, yaw) {
 }
 
 function scraps(g, rand) {
-  apple(g, -6.4, floor + 0.98, 1.37, -0.71)
-  apple(g, 5.54, floor + 0.91, -2.35, 1.22)
-  cup(g, 4.51, floor + 0.76, 1.03, 0.21)
-  cup(g, -4.49, floor + 0.76, -4.84, -1.51)
-  const peel = group(g, -0.16, floor + 0.19, -0.12)
+  const [l, r, a, b, c] = binObstacles
+  for (const q of [l, r]) {
+    const core = group(g, q.x, q.y + 0.78, q.z)
+    core.scale.setScalar(0.72)
+    apple(core, 0, 0, 0, q.x > 0 ? 0.28 : -0.21)
+  }
+  for (const q of [a, b]) cup(g, q.x, q.y + 0.76, q.z, q.x > 0 ? -0.8 : 1.2)
+  const peel = group(g, c.x, c.y + 0.19, c.z)
   for (let i = 0; i < 3; i++) {
     const arc = group(peel)
     arc.rotation.y = i * 2.04 + 0.69
@@ -509,8 +528,12 @@ function scraps(g, rand) {
   cylinder(peel, 0x674723, paper, 0, 1.14, 0, 0.093, 0.19, 0.14, 10)
   for (let i = 0; i < 49; i++) {
     const a = (rand() - 0.5) * PI * 1.61,
-      r = 6.36 + rand() * 1.23
-    const o = group(g, r * sin(a), floor + 0.23, -r * cos(a))
+      r = 7.87 + rand() * 0.32
+    const x = r * sin(a),
+      z = -r * cos(a)
+    if (binObstacles.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + 0.46)) continue
+    const o = group(g, x, floor + 0.1, z)
+    o.scale.setScalar(0.43)
     o.rotation.set(rand() * 0.6, a, rand() * 0.44)
     if (i % 4 === 0) {
       const size = 0.26 + rand() * 0.49
@@ -548,267 +571,12 @@ function scraps(g, rand) {
   }
   for (const [x, z, a] of [
     [-4.76, 3.32, -0.34],
-    [3.65, -0.69, 0.68],
+    [2.63, -0.49, 0.68],
     [-0.73, 1.16, -0.87],
-    [5, -4.23, -0.63],
+    [2.3, -4.74, -0.63],
   ]) {
     const slip = decal(g, 4, x, floor + 0.044, z, 0.91, 1.47)
     slip.rotation.set(-PI / 2, 0, a)
-  }
-}
-
-// Fixed steps. The can is a wide sardine-style tin, the carton has a folded
-// seam, and the two enamel dishes are wedged on top of a crushed fruit crate.
-function tower(g) {
-  const at = (id) => {
-    const { x, y, z } = surfaces[id]
-    return group(g, x, y, z)
-  }
-  const can = at('tin')
-  box(can, scarlet, paper, 0, -1.282, 0, 3.18, 2.5, 2.46, 0.43)
-  for (const y of [-0.09, -2.47]) {
-    box(can, tin, steel, 0, y, 0, 3.22, 0.16, 2.5, 0.077)
-    box(can, chrome, polished, 0, y - 0.04, 0, 3.25, 0.062, 2.54, 0.028)
-  }
-  for (const y of [-0.23, -0.315, -2.26, -2.35]) box(can, gold, brass, 0, y, 0, 3.176, 0.056, 2.453, 0.02)
-  decal(can, 0, 0, -1.26, 1.251, 2.33, 1.87)
-  for (const s of [-1, 1]) decal(can, 0, s * 1.599, -1.27, 0, 1.84, 1.7).rotation.y = (s * PI) / 2
-  for (const r of [0.83, 0.75, 0.5]) {
-    const ring = hoop(can, 0x717471, steel, 0, -0.009, 0, r, 0.025, 46)
-    ring.scale.x = 1.34
-    ring.rotation.x = PI / 2
-  }
-  const tab = group(can, 0.43, 0.03, 0.44)
-  tab.rotation.y = 0.44
-  hoop(tab, chrome, polished, 0, 0.019, 0, 0.23, 0.049).rotation.x = PI / 2
-  box(tab, tin, steel, 0, 0.024, -0.31, 0.29, 0.067, 0.24, 0.033)
-  cylinder(tab, ink, steel, 0, 0.052, -0.34, 0.061, 0.038)
-  const milk = at('carton')
-  box(milk, 0xe9cd93, paper, 0, -1.97, 0, 2.95, 3.93, 2.34, 0.09)
-  box(milk, 0x304951, paint, 0, -3.68, 0, 2.957, 0.416, 2.352, 0.044)
-  decal(milk, 1, 0, -1.73, 1.181, 2.882, 2.934)
-  decal(milk, 1, 1.48, -1.84, 0, 2.27, 2.98).rotation.y = PI / 2
-  decal(milk, 4, -1.479, -1.95, 0, 1.65, 2.24).rotation.y = -PI / 2
-  for (const s of [-1, 1]) {
-    box(milk, 0xffebbb, paper, 0, 0.003, s * 0.56, 2.931, 0.024, 1.076)
-    for (let j = 0; j < 2; j++)
-      box(milk, 0xc5af7d, paper, 1.12 * s, 0.021, j ? 0.53 : -0.53, 0.026, 0.013, 1.23).rotation.y =
-        (j ? 0.54 : -0.54) * s
-  }
-  box(milk, 0x345876, paper, 0, 0.027, 0, 2.925, 0.028, 0.145)
-  const tray = at('tray')
-  const crate = group(tray, 0.21, -0.54, -0.26)
-  crate.rotation.y = 0.085
-  box(crate, 0x8f724a, paper, 0, -2.34, 0, 3.77, 4.62, 2.87, 0.12)
-  for (let j = 0; j < 6; j++) {
-    const row = group(crate, 0, -0.4 - j * 0.76, 0)
-    row.rotation.z = 0.022 * cos(j * 4)
-    box(row, 0xecce96, lumber, 0, 0, 1.45, 3.83, 0.655, 0.136, 0.043)
-    for (const s of [-1, 1]) {
-      box(row, 0xd8b076, lumber, 1.82 * s, 0, 0, 0.16, 0.66, 2.86, 0.038)
-      cylinder(row, ink, steel, 1.6 * s, 0.042, 1.523, 0.047, 0.02, 0.051, 7).rotation.x = PI / 2
-    }
-  }
-  for (const s of [-1, 1]) box(crate, 0xeebc84, lumber, 1.67 * s, -2.31, 1.37, 0.298, 4.641, 0.22, 0.038)
-  decal(crate, 5, -0.18, -2.68, 1.546, 2.33, 1.526).rotation.z = -0.06
-  for (let j = 0; j < 2; j++) {
-    const dish = group(tray, 0, -0.136 - 0.266 * j, 0)
-    dish.rotation.y = -j * 0.065
-    box(dish, teal, paint, 0, 0, 0, 4.3, 0.26, 2.8, 0.125)
-    box(dish, j ? tin : bone, steel, 0, 0.076, 0, 4.36, 0.078, 2.85, 0.039)
-  }
-  box(tray, iron, steel, 0, -0.019, 0, 4.14, 0.045, 2.59, 0.021)
-  for (const s of [-1, 1]) {
-    pipe(tray, chrome, polished, 0.055, [
-      [2.11 * s, -0.119, -0.66],
-      [2.52 * s, -0.108, -0.48],
-      [2.52 * s, -0.108, 0.48],
-      [2.11 * s, -0.119, 0.66],
-    ])
-  }
-  pipe(g, gold, brass, 0.068, [
-    [3.88, -5.22, -2.64],
-    [4.06, -5.34, -3.63],
-    [4.65, -5.12, -4.84],
-    [4.08, -4.74, -6.96],
-    [1, -3.01, -8.274],
-    [-1.79, -1.56, -8.19],
-  ])
-}
-
-// A concertina spring lifts a baking-tin lid, showing the travel of both latches.
-function lifter(root, g, mat) {
-  const { x, y, z, w, d } = surfaces.lid
-  const lid = group(root, x, y, z)
-  box(lid, teal, paint, 0, -0.12, 0, w, 0.24, d, 0.12)
-  box(lid, chrome, polished, 0, -0.068, 0, w + 0.02, 0.06, d + 0.02, 0.028)
-  box(lid, 0x658579, paint, 0, -0.016, 0, w - 0.22, 0.06, d - 0.22, 0.024)
-  for (const s of [-1, 1]) {
-    for (let j = 0; j < 4; j++)
-      box(lid, teal, steel, (j - 1.5) * 0.62, 0.018, s * 0.64, 0.443, 0.04, 0.49, 0.018)
-    box(g, iron, steel, x + s * 1.19, floor + 0.048, z, 0.31, 0.11, 2.26, 0.05)
-  }
-  box(lid, gold, brass, 0, 0.036, 0, 1.25, 0.075, 0.2, 0.036)
-  bake(lid, mat)
-  const spring = group(root, x, floor + 0.036, z)
-  for (const dx of [-1.15, 1.15]) {
-    const pts = []
-    for (let j = 0; j <= 76; j++) {
-      const a = (j * PI) / 8
-      pts.push([dx + 0.26 * cos(a), j / 76, 0.26 * sin(a)])
-    }
-    pipe(spring, tin, steel, 0.049, pts)
-    cylinder(spring, iron, steel, dx, 0.51, 0, 0.089, 1)
-  }
-  bake(spring, mat)
-  return (u) => {
-    const lift = 1.041 * (u + 0.115 * sin(PI * u) * sin(2 * PI * u))
-    lid.position.y = floor + 0.259 + lift
-    spring.scale.y = 0.028 + lift
-  }
-}
-
-// Three separate hinge axes fold against the curved sheet metal when latched.
-function steps(root, g, mat) {
-  return ['foldout', 'wrap', 'crate'].map((id, i) => {
-    const { x, y, z, w, d } = surfaces[id]
-    const pivot = group(root, x, y, z - d * 0.5)
-    const o = group(pivot, 0, 0, d * 0.5)
-    const end = -Math.sqrt(R * R - x * x)
-    const stays = []
-    box(g, iron, steel, x, y - 0.23, (z - d * 0.5 + end) / 2, w * 0.7, 0.25, z - d * 0.5 - end + 0.2, 0.079)
-    cylinder(g, tin, polished, x, y - 0.133, z - d * 0.49, 0.094, w + 0.22).rotation.z = PI / 2
-    for (const s of [-1, 1]) {
-      const xx = x + s * w * 0.315
-      pipe(g, 0x888778, steel, 0.084, [
-        [xx, y - 0.155, z - d * 0.5],
-        [xx, y - 0.716, z - d * 0.56],
-        [xx, y - 1.26, -Math.sqrt(R * R - xx * xx) + 0.057],
-      ])
-      cylinder(g, gold, brass, x + s * w * 0.486, y - 0.133, z - d * 0.5, 0.127, 0.164, 0.127, 8).rotation.z =
-        PI / 2
-      // A tension stay runs from each front corner to a small wall-mounted
-      // take-up drum. The moving end follows the hinge in its own local frame.
-      const dx = s * (w / 2 - 0.061)
-      const pin = V(dx, -0.093, d - 0.175)
-      const ax = x + dx
-      const az = -Math.sqrt(R * R - ax * ax) + 0.18
-      const anchor = V(ax, y + 0.824, az)
-      box(g, iron, steel, ax, anchor.y, az - 0.097, 0.379, 0.51, 0.321, 0.054)
-      cylinder(g, gold, brass, ax, anchor.y, az, 0.153, 0.311).rotation.z = PI / 2
-      hoop(g, ink, polished, ax, anchor.y, az, 0.149, 0.025).rotation.y = PI / 2
-      box(o, iron, steel, dx, pin.y, pin.z - d / 2, 0.18, 0.24, 0.39, 0.027)
-      cylinder(o, gold, brass, dx, pin.y, pin.z - d / 2, 0.081, 0.218, 0.081, 8).rotation.z = PI / 2
-      const stay = group(root, ax, anchor.y, az)
-      cylinder(stay, 0xb98b56, steel, 0, 0.5, 0, 0.025, 1, 0.025, 6)
-      bake(stay, mat, false)
-      const up = V(0, 1, 0),
-        line = V()
-      stays.push(() => {
-        line.copy(pin).applyQuaternion(pivot.quaternion).add(pivot.position).sub(anchor)
-        stay.scale.y = line.length()
-        stay.quaternion.setFromUnitVectors(up, line.normalize())
-      })
-    }
-    if (i === 0) {
-      box(o, 0x7b381c, paint, 0, -0.137, 0, w, 0.27, d, 0.12)
-      for (let j = -3; j <= 3; j++) box(o, 0xce8944, brass, j * 0.34, -0.014, 0, 0.162, 0.073, d * 0.78, 0.033)
-      box(o, gold, brass, 0, -0.055, 0, w + 0.02, 0.059, d + 0.012, 0.028)
-      box(o, 0x7f4625, paint, 0, -0.009, 0, w - 0.135, 0.025, d - 0.12, 0.01)
-    } else if (i === 1) {
-      box(o, 0xc58028, paper, 0, -0.278, 0, w, 0.52, d, 0.15)
-      decal(o, 2, 0, -0.003, 0, w - 0.195, d - 0.176).rotation.x = -PI / 2
-      for (const s of [-1, 1]) {
-        box(o, 0xdb6830, paper, s * 1.03, -0.27, 0, 0.18, 0.557, d + 0.021, 0.067)
-        for (let j = 0; j < 3; j++) box(o, gold, paper, s * 1.38, -0.207 + j * 0.058, 0, 0.14, 0.022, d - 0.14)
-      }
-    } else {
-      for (let j = 0; j < 6; j++) {
-        const z = ((j - 2.5) * d) / 6
-        box(o, 0xffd595, lumber, 0, -0.083, z, w, 0.164, d / 6 - 0.029, 0.021)
-        for (const s of [-1, 1]) cylinder(o, iron, steel, 1.21 * s, 0.002, z, 0.036, 0.018, 0.039, 8)
-      }
-      for (const s of [-1, 1]) box(o, 0xdda566, lumber, 1.216 * s, -0.289, 0, 0.259, 0.348, d, 0.032)
-      box(o, 0xe4ad69, lumber, 0, -0.338, 0.95, w, 0.275, 0.156, 0.04)
-    }
-    bake(pivot, mat)
-    return (u) => {
-      pivot.rotation.x = lerp([1.24, 1.368, 1.309][i], 0.009, u) - 0.11 * sin(u * PI)
-      for (const tighten of stays) tighten()
-    }
-  })
-}
-
-function fitting(root, g, mat, id) {
-  const { x, y, z, role } = spots[id]
-  const base = group(g, x, y, z),
-    handle = group(root, x, y, z)
-  const c = role ? teal : scarlet
-  const high = id === 'socket' || id === 'pin'
-  const r = high ? 0.67 : 0.844
-  cylinder(base, ink, steel, 0, 0.019, 0, r, 0.059, r + 0.071, 42)
-  cylinder(base, iron, paint, 0, 0.055, 0, r - 0.067, 0.059, r + 0.021, 42)
-  hoop(base, gold, brass, 0, 0.076, 0, r - 0.073, 0.041).rotation.x = PI / 2
-  for (let j = 0; j < 8; j++) {
-    const a = ((j + 0.5) * PI) / 4
-    cylinder(base, tin, polished, r * 0.77 * sin(a), 0.084, r * 0.77 * cos(a), 0.034, 0.032, 0.038, 6)
-  }
-  if (id === 'slot') {
-    handle.position.z -= 0.39
-    handle.position.y += 0.211
-    for (const s of [-1, 1]) {
-      box(base, iron, paint, 0.497 * s, 0.16, -0.36, 0.22, 0.258, 0.34, 0.076)
-      cylinder(base, gold, brass, 0.478 * s, 0.201, -0.39, 0.087, 0.319).rotation.z = PI / 2
-      box(handle, gold, brass, 0.33 * s, 0, 0.336, 0.106, 0.137, 0.81, 0.052)
-    }
-    box(handle, c, paint, 0, 0, 0.797, 1.13, 0.186, 0.293, 0.082)
-    for (let j = -2; j <= 2; j++)
-      box(handle, 0xcb6436, paint, 0.173 * j, 0.086, 0.797, 0.042, 0.026, 0.184, 0.012)
-    box(base, ink, steel, 0, 0.106, 0, 0.481, 0.051, 0.824, 0.024)
-  } else if (id === 'fork') {
-    handle.position.y += 0.205
-    cylinder(base, gold, brass, 0, 0.169, 0, 0.135, 0.931).rotation.z = PI / 2
-    box(handle, chrome, polished, 0, 0, 0.448, 0.205, 0.111, 1.35, 0.055)
-    box(handle, chrome, polished, 0, 0, -0.341, 0.922, 0.117, 0.39, 0.058)
-    for (let i = 0; i < 4; i++) {
-      const dx = (i - 1.5) * 0.248
-      pipe(handle, chrome, polished, 0.058, [
-        [dx, 0, -0.486],
-        [dx, 0.014, -0.771],
-        [dx, 0.12, -1.158],
-      ])
-    }
-    box(handle, c, paint, 0, 0, 0.911, 0.357, 0.192, 0.924, 0.096)
-    for (const dz of [0.621, 1.223]) box(handle, gold, brass, 0, 0, dz, 0.371, 0.221, 0.065, 0.032)
-  } else if (id === 'socket') {
-    cylinder(handle, c, paint, 0, 0.12, 0, 0.464, 0.199, 0.481, 40)
-    for (const r of [0.19, 0.368]) hoop(handle, gold, brass, 0, 0.227, 0, r, 0.023).rotation.x = PI / 2
-    cylinder(handle, iron, steel, 0, 0.211, 0, 0.133, 0.072, 0.156)
-  } else {
-    for (const s of [-1, 1]) box(base, tin, steel, 0.294 * s, 0.222, 0, 0.149, 0.327, 0.349, 0.051)
-    cylinder(handle, chrome, polished, -0.052, 0.269, 0, 0.106, 1.24).rotation.z = PI / 2
-    hoop(handle, gold, brass, 0.486, 0.436, 0, 0.245, 0.059).rotation.y = PI / 2
-    box(handle, c, paint, 0, 0.257, 0, 0.356, 0.269, 0.267, 0.128)
-  }
-  bake(handle, mat)
-  // A little inset lamp under a frosted brass bezel, not a floating waypoint.
-  const light = new T.MeshStandardMaterial({ color: 0x9e6336, roughness: 0.34, metalness: 0.4 })
-  const bulb = new T.Mesh(new T.TorusGeometry(r - 0.158, 0.037, 7, 48), light)
-  root.add(bulb)
-  bulb.rotation.x = PI / 2
-  bulb.position.set(x, y + 0.085, z)
-  return (u, t, active, player) => {
-    const hit =
-      player.action === 'rattle' && Math.hypot(x - player.x, z - player.z) < 1.5 && Math.abs(y - player.y) < 0.5
-    const rebound = hit ? player.actionTime : 0
-    const kick = sin(49 * rebound) * rebound
-    const glow = active ? 1.55 + 0.53 * sin(4.13 * t) : 0.21
-    light.emissive.setHex(u > 0.7 ? 0x44c9ab : 0xffa03a).multiplyScalar(u > 0.7 ? 0.57 : glow)
-    if (hit) light.emissive.setHex(0xff2b08).multiplyScalar(0.52 + rebound * 6)
-    if (id === 'slot') handle.rotation.x = -0.091 - u * 1.58 + kick * 0.8
-    if (id === 'fork') handle.rotation.x = 0.131 - u * 0.66
-    if (id === 'socket') handle.position.y = y - u * 0.144 + kick * 0.1
-    if (id === 'pin') handle.position.x = x + u * 0.846 + kick * 0.37
   }
 }
 
@@ -881,50 +649,571 @@ function skylight(root, rand) {
   }
 }
 
+// Bent brass, pressed sheet and lacquer are shared across the three assemblies.
+// Every moving piece is baked once and driven from the replicated apparatus.
+const sides = [-1, 1]
+const sideId = (id, side) => id + (side > 0 ? 'R' : '')
+const enamel = (side) => (side > 0 ? teal : scarlet)
+function chevron(g, x, y, z, angle, size, c = bone) {
+  const mark = group(g, x, y, z)
+  mark.rotation.y = angle
+  for (const s of sides)
+    box(mark, c, paint, 0.29 * size * s, 0, 0, 0.76 * size, 0.022, 0.174 * size).rotation.y = -s * 0.6
+}
+function bolt(g, x, y, z, r = 0.05) {
+  cylinder(g, ink, steel, x, y, z, r * 1.27, 0.023, r * 1.27, 9)
+  cylinder(g, chrome, polished, x, y + 0.017, z, r, 0.029, r, 6)
+}
+function halo(g, x, y, z, r) {
+  const light = new T.MeshStandardMaterial({ color: 0xb8723a, roughness: 0.3, metalness: 0.5 })
+  const bulb = new T.Mesh(new T.TorusGeometry(r, 0.04, 7, 48), light)
+  g.add(bulb)
+  bulb.rotation.x = PI / 2
+  bulb.position.set(x, y, z)
+  return (t, active, powered = 0, error = 0) => {
+    bulb.visible = !!active
+    if (!active) return
+    const glow = 1.58 + 0.61 * sin(t * 4)
+    light.emissive
+      .setHex(powered > 0.01 ? 0x51ffd1 : 0xff8b24)
+      .multiplyScalar(powered > 0.01 ? 0.31 + 1.25 * powered : glow)
+    if (error > 0) light.emissive.setHex(0xff360c).multiplyScalar(0.52 + error * 6)
+  }
+}
+function basePlate(g, c, r) {
+  cylinder(g, ink, steel, 0, 0.012, 0, r + 0.04, 0.049, r + 0.07, 42)
+  cylinder(g, c, paint, 0, 0.04, 0, r, 0.028, r + 0.023, 42)
+  hoop(g, gold, brass, 0, 0.055, 0, r - 0.02, 0.024, 42).rotation.x = PI / 2
+  for (let j = 0; j < 8; j++) {
+    const a = ((j + 0.5) * PI) / 4
+    bolt(g, r * 0.925 * sin(a), 0.053, r * 0.925 * cos(a), 0.031)
+  }
+}
+function backlash(p, q) {
+  return p.action === 'rattle' && Math.hypot(q.x - p.x, q.z - p.z) < 1.52 && Math.abs(q.y - p.y) < 0.5
+    ? p.actionTime
+    : 0
+}
+function coil(g, x, z, r, turns, wire) {
+  const points = []
+  const steps = 12 * turns
+  for (let j = 0; j <= steps; j++) {
+    const a = (2 * PI * j) / 12
+    points.push([x + r * cos(a), j / steps, z + r * sin(a)])
+  }
+  pipe(g, tin, polished, wire, points)
+  cylinder(g, iron, steel, x, 0.5, z, 0.32 * r, 1)
+}
+function lidLift(root, g, mat, side) {
+  const { x, y, z, w, d } = surfaces[sideId('lid', side)]
+  const lid = group(root, x, y, z)
+  const color = enamel(side)
+  box(lid, color, paint, 0, -0.12, 0, w, 0.24, d, 0.12)
+  box(lid, chrome, polished, 0, -0.063, 0, w, 0.056, d, 0.026)
+  box(lid, color, paint, 0, -0.025, 0, w - 0.18, 0.052, d - 0.18, 0.025)
+  for (const s of sides) {
+    box(g, iron, steel, x + 1.09 * s, floor + 0.04, z, 0.6, 0.1, 2.25, 0.04)
+    for (const b of sides) {
+      bolt(lid, 1.22 * s, 0, 0.89 * b, 0.066)
+      cylinder(g, gold, brass, x + 1.09 * s, floor + 0.084, z + b * 0.73, 0.276, 0.07)
+    }
+    for (let j = -3; j <= 3; j++) box(lid, iron, steel, s * 0.996, 0.001, j * 0.211, 0.43, 0.036, 0.103, 0.017)
+  }
+  chevron(lid, 0, 0.021, -0.32, 0, 0.82)
+  chevron(lid, 0, 0.021, 0.15, 0, 0.82)
+  bake(lid, mat)
+  const spring = group(root, x, floor + 0.087, z)
+  for (const s of sides) for (const j of sides) coil(spring, s * 1.09, j * 0.73, 0.213, 4, 0.048)
+  // A folded accordion skirt occupies the solid volume between the guides.
+  for (let k = 0; k < 6; k++) {
+    box(
+      spring,
+      k % 2 ? 0x625a46 : 0xad9674,
+      paper,
+      0,
+      (k + 0.5) / 6,
+      0,
+      k % 2 ? 2.5 : 2.6,
+      1 / 6,
+      k % 2 ? 1.86 : 1.96,
+      0.067
+    )
+  }
+  bake(spring, mat)
+  return (u) => {
+    const travel = u + 0.087 * sin(PI * u) * sin(PI * u * 2)
+    lid.position.y = lerp(floor + 0.25, y, travel)
+    spring.scale.y = Math.max(0.012, lid.position.y - floor - 0.31)
+  }
+}
+function clasp(root, g, mat, side) {
+  const id = side < 0 ? 'slot' : 'fork'
+  const q = spots[id],
+    { x, y, z, r } = q
+  const base = group(g, x, y, z)
+  basePlate(base, enamel(side), r + 0.053)
+  const lamp = halo(root, x, y + 0.063, z, r - 0.108)
+  const arm = group(root, x, y + 0.08, z)
+  if (side < 0) {
+    // Matching V-shaped lips accept the folded bread. The sliding cheek
+    // retracts as soon as pressure leaves, unless the second catch has gone.
+    box(base, ink, steel, 0, 0.068, 0, 0.82, 0.043, 1.17, 0.021)
+    for (const k of sides) {
+      const jaw = group(k < 0 ? base : arm, k * 0.564, k < 0 ? 0.074 : 0, 0)
+      box(jaw, gold, brass, 0, 0, 0, 0.207, 0.147, 1.099, 0.064)
+      for (let j = -2; j <= 2; j++) box(jaw, iron, steel, 0, 0.068, 0.19 * j, 0.142, 0.033, 0.046)
+      box(jaw, bone, paint, -k * 0.13, 0.032, 0, 0.063, 0.06, 1.06, 0.027)
+      box(base, scarlet, paint, k * 0.155, 0.092, -0.014, 0.15, 0.032, 0.86, 0.015).rotation.y = -0.265 * k
+      box(base, bone, paper, k * 0.145, 0.114, -0.013, 0.045, 0.016, 0.84).rotation.y = -0.265 * k
+    }
+  } else {
+    arm.position.z -= 0.515
+    arm.position.y += 0.057
+    cylinder(base, gold, brass, 0, 0.117, -0.515, 0.104, 0.971).rotation.z = PI / 2
+    box(arm, chrome, polished, 0, 0, 0.472, 0.21, 0.107, 1.005, 0.051)
+    box(arm, chrome, polished, 0, 0, -0.226, 0.858, 0.135, 0.463, 0.066)
+    for (let i = 0; i < 4; i++) {
+      const dx = (i - 1.5) * 0.238
+      pipe(arm, chrome, polished, 0.06, [
+        [dx, 0, -0.34],
+        [dx, 0.008, -0.724],
+        [dx, 0.125, -1.155],
+      ])
+    }
+    box(arm, teal, paint, 0, 0, 0.755, 0.327, 0.127, 0.862, 0.062)
+    for (const dz of [0.345, 1.105]) box(arm, gold, brass, 0, 0, dz, 0.342, 0.145, 0.048, 0.018)
+    box(arm, ink, steel, 0, 0.055, 0.725, 0.152, 0.023, 0.621, 0.011)
+  }
+  bake(arm, mat)
+  const lid = surfaces[sideId('lid', side)]
+  pipe(g, enamel(side), paint, 0.058, [
+    [x + side * 0.411, y + 0.043, z - 0.48],
+    [x + side * 0.806, y + 0.089, z - 0.571],
+    [lid.x - side * 0.762, y + 0.093, lid.z + 0.9],
+    [lid.x, y + 0.067, lid.z],
+  ])
+  for (const zz of [1.38, 1.537])
+    pipe(g, zz === 1.38 ? iron : gold, brass, 0.051, [
+      [x, y + 0.04, z - 1.06],
+      [x - side * 0.332, y + 0.05, zz + 0.067],
+      [0, y + 0.05, zz],
+    ])
+  return (t, p, f, u) => {
+    const hit = backlash(p, q)
+    lamp(t, !f.open, +!!f[id], hit)
+    const kick = sin(49 * hit) * hit
+    if (side < 0) arm.position.x = x - 0.093 * u + 0.24 * kick
+    else arm.rotation.x = -0.052 + 0.117 * u + 0.084 * (f.pry || 0) + 0.35 * kick
+  }
+}
+
+function can(g, side) {
+  const { x, y, z, w, d } = surfaces[sideId('tin', side)]
+  const o = group(g, x, y, z)
+  o.scale.set(w / 3.25, 2.6 / 2.56, d / 2.54)
+  const label = side < 0 ? 0 : 2
+  box(o, side < 0 ? scarlet : 0xe7a12c, paper, 0, -1.282, 0, 3.18, 2.5, 2.46, 0.395)
+  for (const y of [-0.09, -2.47]) {
+    box(o, tin, steel, 0, y, 0, 3.22, 0.16, 2.5, 0.077)
+    box(o, chrome, polished, 0, y - 0.04, 0, 3.25, 0.062, 2.54, 0.028)
+  }
+  for (const y of [-0.23, -0.315, -2.26, -2.35]) box(o, gold, brass, 0, y, 0, 3.176, 0.056, 2.453, 0.02)
+  decal(o, label, 0, -1.26, 1.251, 2.33, 1.87)
+  for (const s of sides) decal(o, label, s * 1.599, -1.27, 0, 1.84, 1.7).rotation.y = (s * PI) / 2
+  for (const r of [0.83, 0.75, 0.5]) {
+    const ring = hoop(o, 0x717471, steel, 0, -0.009, 0, r, 0.025, 46)
+    ring.scale.x = 1.34
+    ring.rotation.x = PI / 2
+  }
+  for (const s of sides) for (const k of sides) bolt(o, s * 1.36, -0.003, k * 0.942)
+}
+
+function gear(g, r, depth, teeth) {
+  cylinder(g, gold, brass, 0, 0, 0, r, depth, r, teeth * 2)
+  for (let j = 0; j < teeth; j++) {
+    const tooth = group(g)
+    tooth.rotation.y = (j * 2 * PI) / teeth
+    box(tooth, gold, brass, 0, 0, r, (r * PI) / teeth, depth, 0.246 * r, 0.01)
+  }
+  cylinder(g, iron, steel, 0, depth * 0.42, 0, r * 0.75, depth * 0.43)
+  cylinder(g, gold, brass, 0, depth * 0.55, 0, r * 0.34, 0.52 * depth)
+  for (let i = 0; i < 5; i++) {
+    const spoke = group(g)
+    spoke.rotation.y = (2 * PI * i) / 5
+    box(spoke, gold, brass, 0, 0.58 * depth, 0.5 * r, 0.17 * r, 0.325 * depth, 0.64 * r)
+    bolt(spoke, 0, depth * 0.738, r * 0.622, 0.061 * r)
+  }
+}
+// An old tin key drives a ratchet on the opposite can. The tread, axle,
+// hoist lines and unfolded milk carton share the exact same travel.
+function ratchet(root, g, mat) {
+  for (const side of sides) can(g, side)
+  const tinL = surfaces.tin,
+    pin = spots.pin
+  const wheel = group(root, pin.x, pin.y + 0.032, pin.z)
+  const casing = group(g, pin.x, pin.y, pin.z)
+  basePlate(casing, teal, pin.r + 0.07)
+  gear(wheel, 0.555, 0.071, 15)
+  cylinder(wheel, ink, steel, 0, 0.074, 0, 0.117, 0.04)
+  bake(wheel, mat)
+  const latch = group(root, pin.x + 0.03, pin.y + 0.097, pin.z - 0.937)
+  box(latch, chrome, polished, 0, 0, 0.046, 0.148, 0.109, 0.622, 0.04)
+  hoop(latch, gold, brass, 0, 0, -0.174, 0.207, 0.042).rotation.x = PI / 2
+  box(latch, teal, paint, 0, 0.05, 0.044, 0.159, 0.038, 0.361, 0.019)
+  bake(latch, mat)
+  for (const s of sides) box(casing, iron, steel, s * 0.139, 0.051, -0.76, 0.132, 0.159, 0.295, 0.039)
+  const keyLight = halo(root, pin.x, pin.y + 0.076, pin.z, 0.765)
+  const track = group(g, tinL.x, tinL.y, tinL.z)
+  const travel = spots.drumEnd.x - spots.drumStart.x
+  box(track, scarlet, paint, 0, 0.005, 0, 3.11, 0.059, 1.691, 0.03)
+  box(track, ink, steel, 0, 0.025, 0, 2.84, 0.029, 1.206, 0.013)
+  for (let i = -5; i <= 5; i++) {
+    cylinder(track, i % 2 ? 0xa7845a : gold, brass, i * 0.245, -0.059, 0, 0.111, 1.145, 0.111, 12).rotation.x =
+      PI / 2
+  }
+  for (const side of sides) {
+    box(track, gold, brass, 0, 0.043, side * 0.737, 3.01, 0.045, 0.048, 0.021)
+    for (let j = 0; j < 6; j++) bolt(track, (j - 2.5) * 0.534, 0.032, side * 0.64, 0.032)
+  }
+  // Rolled edge embossed in the tin, followed by two stamped teeth.
+  const spiral = []
+  for (let j = 0; j <= 44; j++) {
+    const angle = j * 0.27,
+      r = 0.067 + 0.0073 * j
+    spiral.push([-0.949 + r * cos(angle), 0.067, r * sin(angle)])
+  }
+  pipe(track, bone, paint, 0.044, spiral)
+  for (let i = 0; i < 3; i++) chevron(track, -0.226 + i * 0.507, 0.07, 0, -PI / 2, 0.633)
+  const wheelLight = halo(root, spots.drumStart.x, tinL.y + 0.067, tinL.z, 0.493)
+  const indicator = group(root, spots.drumStart.x, tinL.y + 0.062, tinL.z)
+  for (const s of sides) {
+    box(indicator, teal, paint, 0, 0, 0.71 * s, 0.21, 0.076, 0.198, 0.036)
+    box(indicator, bone, paint, 0, 0.044, 0.71 * s, 0.054, 0.026, 0.175, 0.012)
+  }
+  bake(indicator, mat)
+
+  const q = surfaces.carton
+  const shaftZ = tinL.z - tinL.d / 2 - 0.26,
+    shaftY = tinL.y - 0.405
+  const shaft = group(root, 0, shaftY, shaftZ)
+  cylinder(shaft, iron, steel, 0, 0, 0, 0.111, 11.3).rotation.z = PI / 2
+  const cords = []
+  for (const side of sides) {
+    const x = side * (q.w / 2 - 0.256)
+    const high = q.y + 0.323
+    box(g, iron, steel, x, (high + floor) / 2, shaftZ, 0.163, high - floor, 0.167, 0.04)
+    for (const yy of [floor + 0.22, shaftY, high]) {
+      box(g, chrome, steel, x, yy, shaftZ, 0.334, 0.276, 0.237, 0.028)
+      cylinder(g, gold, brass, x, yy, shaftZ, 0.156, 0.47).rotation.z = PI / 2
+    }
+    // The cord exits the rear key, wraps around a delivery pulley and
+    // comes back down to the crimped rear seam of the empty carton.
+    const cZ = shaftZ + 0.191
+    cylinder(g, 0xcba263, paper, x, (high + shaftY) / 2, shaftZ - 0.177, 0.034, high - shaftY)
+    cylinder(g, iron, steel, x, high, shaftZ, 0.176, 0.183).rotation.z = PI / 2
+    hoop(g, 0xcba263, paper, x, high, shaftZ, 0.185, 0.032).rotation.y = PI / 2
+    const cord = group(root, x, high, cZ)
+    cylinder(cord, 0xcba263, paper, 0, -0.5, 0, 0.034, 1)
+    bake(cord, mat, false)
+    cords.push(cord)
+    for (const hub of [x, side * 4.79]) {
+      for (const edge of sides)
+        cylinder(shaft, chrome, polished, hub + edge * 0.19, 0, 0, 0.29, 0.052).rotation.z = PI / 2
+      for (let k = -3; k <= 3; k++)
+        hoop(shaft, 0xc99451, paper, hub + k * 0.047, 0, 0, 0.201, 0.027).rotation.y = PI / 2
+      box(shaft, scarlet, paint, hub, 0, 0.223, 0.312, 0.071, 0.04)
+    }
+    const end = group(shaft, side * 5.33, 0, 0)
+    end.rotation.z = (-PI / 2) * side
+    gear(end, 0.392, 0.131, 12)
+    const drive = side * 4.8
+    box(g, iron, steel, drive, shaftY, -4.139, 1.42, 0.446, 0.492, 0.081)
+    cylinder(g, gold, brass, drive, shaftY + 0.189, -4.104, 0.133, 0.448)
+    box(g, iron, steel, drive, tinL.y - 0.034, -3.914, 0.376, 0.135, 0.866, 0.054)
+    for (const s of sides) bolt(g, drive + s * 0.113, tinL.y + 0.026, -4.095, 0.037)
+  }
+  bake(shaft, mat)
+  const milk = group(root, q.x, floor, q.z)
+  const o = group(milk, 0, q.thickness, 0)
+  o.scale.set(q.w / 2.957, q.thickness / 3.93, q.d / 2.352)
+  box(o, 0xe9cd93, paper, 0, -1.97, 0, 2.95, 3.93, 2.34, 0.09)
+  box(o, 0x304951, paint, 0, -3.68, 0, 2.957, 0.416, 2.352, 0.044)
+  decal(o, 1, 0, -1.73, 1.181, 2.882, 2.934)
+  decal(o, 1, 1.48, -1.84, 0, 2.27, 2.98).rotation.y = PI / 2
+  decal(o, 4, -1.479, -1.95, 0, 1.65, 2.24).rotation.y = -PI / 2
+  for (const s of sides) {
+    box(o, 0xffebbb, paper, 0, 0.003, s * 0.56, 2.931, 0.024, 1.076)
+    for (let j = 0; j < 2; j++)
+      box(o, 0xc5af7d, paper, 1.12 * s, 0.021, j ? 0.53 : -0.53, 0.026, 0.013, 1.23).rotation.y =
+        (j ? 0.54 : -0.54) * s
+    box(o, gold, brass, 1.28 * s, -0.058, -1.16, 0.236, 0.158, 0.139, 0.032)
+    for (let j = 0; j < 6; j++) box(o, 0xe4c58e, paper, 1.48 * s, -0.58 - j * 0.533, 0, 0.046, 0.04, 2.29)
+    // Orient the pressed flaps toward the next jump, behind the camera.
+    chevron(o, 0.575 * s, 0.035, 0.504, PI, 0.51, 0x355b77)
+  }
+  box(o, 0x345876, paper, 0, 0.027, 0, 2.925, 0.028, 0.145)
+  bake(milk, mat)
+  return (t, s, f, u) => {
+    const wind = f.wind || 0
+    const b = s.players[0]
+    // Without the pin the pawl skips teeth. The dial falls back to its
+    // zero stop, and neither the cable nor the carton gains height.
+    const free = !f.pin && b.floor === 'tin' && b.form === 'roll' && Math.abs(b.z - tinL.z) < 0.78
+    const slip = free ? Math.min(1, Math.max(0, b.vx) / 4) * Math.abs(sin(20 * t)) : 0
+    keyLight(t, f.open && !f.wound, +!!f.pin, backlash(s.players[1], pin) + slip * 0.26)
+    wheelLight(t, f.open && !f.wound, wind, backlash(b, spots.drumStart) + slip * 0.26)
+    latch.position.z = pin.z - 1.127 + 0.223 * u - 0.066 * slip
+    wheel.rotation.y = -wind * 5.87 - slip * 0.172
+    indicator.position.x = spots.drumStart.x + travel * wind + 0.092 * slip
+    shaft.rotation.x = -wind * 15 - slip * 0.35
+    const rise = lerp(0.45, q.thickness, wind)
+    milk.scale.y = rise / q.thickness
+    for (const cord of cords) cord.scale.y = cord.position.y - floor - rise
+  }
+}
+// The spring tray hangs from two stays above the twin catches. A failed
+// impulse runs out on the brass arc, so the partner can see its timing.
+function pressureTray(root, g, mat) {
+  const { x, y, z, w, d } = surfaces.tray
+  // A carriage hinged to the front rim leaves the opening clear while
+  // ingredients fall. It travels on twin runners as the ratchet turns.
+  const frame = group(root, x, y, z + d / 2)
+  const tray = group(frame, 0, 0, -d / 2)
+  box(tray, teal, paint, 0, -0.181, 0, w, 0.354, d, 0.161)
+  box(tray, chrome, polished, 0, -0.078, 0, w, 0.068, d, 0.033)
+  box(tray, iron, steel, 0, -0.03, 0, w - 0.179, 0.046, d - 0.172, 0.023)
+  box(tray, gold, brass, 0, -0.219, d / 2, 0.482, 0.197, 0.094, 0.04)
+  for (let j = -3; j <= 3; j++) box(tray, ink, steel, j * 0.061, -0.214, d / 2 + 0.046, 0.024, 0.109, 0.015)
+  const feet = []
+  for (const side of sides) {
+    const plate = spots[sideId('socket', side)]
+    const color = enamel(side)
+    const start = side * (w / 2 - 0.14)
+    const rx = side * (w / 2 - 0.104)
+    const stop = Math.sqrt(R * R - rx * rx) - 0.19
+    const n = z + d / 2
+    const span = stop - n
+    cylinder(g, chrome, polished, rx, y - 0.238, n + 0.5 * span, 0.076, span + 0.2).rotation.x = PI / 2
+    for (const dz of [0.07, span - 0.09]) {
+      box(g, iron, steel, rx, y - 0.239, n + dz, 0.31, 0.371, 0.212, 0.093)
+      cylinder(g, gold, brass, rx, y - 0.243, n + dz, 0.139, 0.313).rotation.x = PI / 2
+    }
+    pipe(g, 0xc29758, brass, 0.044, [
+      [rx, y - 0.16, n + 0.062],
+      [side * 4.94, y + 0.141, z + 2.993],
+      [side * 6.11, y + 0.823, z + 4.55],
+    ])
+    box(g, iron, steel, side * 6.11, y + 0.823, z + 4.55, 0.34, 0.51, 0.347, 0.044)
+    cylinder(g, gold, brass, side * 6.11, y + 0.823, z + 4.55, 0.132, 0.426).rotation.x = PI / 2
+    cylinder(tray, chrome, polished, rx, -0.193, d / 2, 0.144, 0.308).rotation.z = PI / 2
+    for (const k of sides) bolt(tray, start, 0.003, 1.14 * k, 0.054)
+    const detent = group(frame, side * 2.747, 0.024, -d / 2)
+    for (const k of sides) chevron(detent, 0, 0, k * 0.336, (-side * PI) / 2, 0.511)
+    bake(detent, mat)
+    const base = group(tray, plate.x, 0, 0)
+    cylinder(base, ink, steel, 0, -0.02, 0, 1.128, 0.056, 1.172, 48)
+    hoop(base, gold, brass, 0, 0.016, 0, 1.092, 0.04, 42).rotation.x = PI / 2
+    for (let j = 0; j < 18; j++) {
+      const tick = group(base)
+      tick.rotation.y = (j * PI) / 9
+      box(tick, j % 3 ? tin : bone, steel, 0, 0.029, 1.012, j % 3 ? 0.024 : 0.041, 0.043, j % 3 ? 0.086 : 0.124)
+    }
+    const cap = group(frame, plate.x, 0, -d / 2)
+    cylinder(cap, color, paint, 0, 0.018, 0, 0.896, 0.103, 0.928, 46)
+    hoop(cap, bone, paint, 0, 0.073, 0, 0.764, 0.028, 38).rotation.x = PI / 2
+    for (const k of sides) {
+      bolt(cap, 0.552 * k, 0.073, 0.341, 0.035)
+      bolt(cap, 0.552 * k, 0.073, -0.341, 0.035)
+    }
+    // Opposing chevrons and a compressed spring embossed into the enamel.
+    chevron(cap, 0, 0.081, -0.414, 0, 0.519)
+    chevron(cap, 0, 0.081, 0.414, PI, 0.519)
+    const wire = []
+    for (let i = 0; i < 6; i++) wire.push([(i % 2 ? 1 : -1) * 0.257, 0.087, (i - 2.5) * 0.078])
+    pipe(cap, bone, paint, 0.031, wire)
+    bake(cap, mat)
+    const lamp = halo(frame, plate.x, 0.064, -d / 2, 0.934)
+    const meter = group(frame, plate.x, 0.071, -d / 2)
+    const meterMat = new T.MeshStandardMaterial({ color: 0xfff5cd, emissive: 0x65ffd4, emissiveIntensity: 1.4 })
+    // The ring has one strip of 48 quads, so the draw range is a genuine
+    // countdown around the rim rather than a change to its cross-section.
+    const arc = new T.Mesh(new T.RingGeometry(1.135, 1.211, 48), meterMat)
+    meter.add(arc)
+    arc.rotation.x = -PI / 2
+    arc.rotation.z = PI / 2
+    feet.push((s, t, f) => {
+      const duration = (side < 0 ? f.springL : f.springR) || 0
+      const pressure = f.socket ? 1 : duration / 1.12
+      const active = f.wound && !f.ladder
+      detent.visible = !!f.ladder
+      const error = backlash(s.players[plate.role], plate)
+      lamp(t, active, pressure, error)
+      arc.visible = !!active && pressure > 0
+      arc.geometry.setDrawRange(0, Math.floor(48 * pressure) * 6)
+      cap.position.y = -(f.socket ? 0.049 : 0.055 * pressure) + sin(49 * error) * error * 0.07
+    })
+  }
+  bake(tray, mat)
+  return (s, t, f, movieMode) => {
+    frame.visible = !movieMode
+    const wind = f.wind || 0
+    frame.position.z = lerp(7.445, z + d / 2, smoothstep(wind, 0, 1))
+    frame.rotation.x = lerp(1.53, 0, smoothstep(wind, 0.14, 0.97))
+    for (const update of feet) update(s, t, f)
+  }
+}
+
+// A second run wraps around BOTH sides of the bin. Each first pair swings
+// inward from the side walls. The last pair faces the counter over the rim.
+function linkage(g, side) {
+  // One release cable from each pressure plate to the shelf hinges.
+  // The clips follow the rounded wall, keeping the rope off the footholds.
+  const radius = R - 0.28
+  const cable = []
+  for (let j = 0; j <= 21; j++) {
+    const a = lerp(2.34, 0.351, j / 21)
+    const x = side * radius * sin(a),
+      z = -radius * cos(a)
+    const y = lerp(-4.38, -1.47, j / 21) + 0.071 * sin(j * 1.8)
+    cable.push([x, y, z])
+    if (j % 3 === 0) {
+      const saddle = group(g, x, y, z)
+      saddle.rotation.y = -a * side
+      box(saddle, iron, steel, 0, 0, -0.139, 0.188, 0.313, 0.305, 0.038)
+      box(saddle, gold, brass, 0, 0, 0.037, 0.151, 0.233, 0.059, 0.028)
+      for (const sign of sides)
+        cylinder(saddle, ink, steel, 0, 0.082 * sign, 0.066, 0.02, 0.023, 0.021, 7).rotation.x = PI / 2
+    }
+  }
+  pipe(g, enamel(side), paint, 0.063, cable)
+  for (const [n, id] of [
+    [6, 'foldout'],
+    [12, 'wrap'],
+    [20, 'crate'],
+  ]) {
+    const q = surfaces[sideId(id, side)]
+    const { x, y, z, w, d } = q
+    const end = id === 'crate' ? [x, y - 0.127, z - d / 2] : [x + (w / 2) * side, y - 0.136, z]
+    const a = cable[n]
+    const m = a.map((v, i) => 0.5 * (v + end[i]))
+    m[1] -= 0.15
+    pipe(g, gold, brass, 0.05, [a, m, end])
+    sphere(g, gold, brass, ...a, 0.149)
+    cylinder(g, iron, steel, ...end, 0.179, 0.288).rotation[id === 'crate' ? 'z' : 'x'] = PI / 2
+  }
+}
+function step(root, g, mat, id, index, side) {
+  const { x, y, z, w, d } = surfaces[sideId(id, side)]
+  const back = index === 2
+  const px = back ? x : x + (side * w) / 2,
+    pz = back ? z - d / 2 : z
+  const pivot = group(root, px, y, pz)
+  const o = group(pivot, x - px, 0, z - pz)
+  if (index === 0) {
+    box(o, 0x7b381c, paint, 0, -0.14, 0, w, 0.28, d, 0.12)
+    box(o, gold, brass, 0, -0.051, 0, w, 0.059, d, 0.028)
+    box(o, 0x7f4625, paint, 0, -0.009, 0, w - 0.135, 0.025, d - 0.12, 0.01)
+    for (let j = -3; j <= 3; j++) box(o, 0xce8944, brass, j * 0.323, -0.014, 0, 0.167, 0.073, d * 0.765, 0.033)
+    // Fine raised enamel cleats point toward the next parcel.
+    for (const a of [-0.354, 0.129]) chevron(o, 0, 0.039, a, 0.082 * side, 0.817)
+  } else if (index === 1) {
+    box(o, 0xc58028, paper, 0, -0.233, 0, w, 0.446, d, 0.15)
+    decal(o, 2, 0, -0.003, 0, w - 0.195, d - 0.176).rotation.x = -PI / 2
+    for (const s of sides) {
+      box(o, 0xb54c22, paper, s * 1.03, -0.22, 0, 0.18, 0.472, d + 0.012, 0.061)
+      for (let j = 0; j < 3; j++) box(o, gold, paper, s * 1.287, -0.156 + j * 0.054, 0, 0.067, 0.022, d - 0.254)
+    }
+  } else {
+    for (let j = 0; j < 6; j++) {
+      const dz = ((j - 2.5) * d) / 6
+      box(o, 0xffd595, lumber, 0, -0.083, dz, w, 0.164, d / 6 - 0.029, 0.021)
+      for (const s of sides) cylinder(o, iron, steel, 1.123 * s, 0.002, dz, 0.036, 0.018, 0.039, 8)
+    }
+    for (const s of sides) {
+      box(o, 0xdda566, lumber, 1.119 * s, -0.273, 0, 0.262, 0.248, d, 0.032)
+      box(o, 0xe4ad69, lumber, 0, -0.282, 0.945 * s, w - 0.08, 0.221, 0.171, 0.04)
+    }
+    decal(o, 5, 0, 0.011, -0.084, 1.545, 1.345).rotation.x = -PI / 2
+  }
+  // Small steel clevises, pivot pin and diagonal struts stiffen the hinge.
+  const length = back ? w : d
+  const axle = cylinder(g, chrome, polished, px, y - 0.139, pz, 0.104, length + 0.144)
+  if (back) axle.rotation.z = PI / 2
+  else axle.rotation.x = PI / 2
+  for (const k of sides) {
+    const xx = px + (back ? k * w * 0.343 : 0),
+      zz = pz + (back ? 0 : k * d * 0.343)
+    const wx = back ? xx : side * (Math.sqrt(R * R - zz * zz) - 0.143)
+    const wz = back ? -Math.sqrt(R * R - xx * xx) + 0.143 : zz
+    box(g, iron, steel, wx, y - 0.52, wz, 0.315, 1.114, 0.317, 0.06)
+    for (const offset of [-0.953, -0.183]) {
+      pipe(g, offset < -0.4 ? iron : tin, steel, 0.065, [
+        [wx, y + offset, wz],
+        [(xx + wx) / 2, y + (offset - 0.26) / 2, (zz + wz) / 2],
+        [xx, y - 0.154, zz],
+      ])
+    }
+    const bearing = cylinder(g, gold, brass, xx, y - 0.138, zz, 0.154, 0.261, 0.154, 9)
+    if (back) bearing.rotation.z = PI / 2
+    else bearing.rotation.x = PI / 2
+    const frontX = back ? k * w * 0.383 : -side * (w / 2 - 0.124)
+    const frontZ = back ? d / 2 - 0.114 : k * d * 0.367
+    bolt(o, frontX, 0.006, frontZ, 0.047)
+  }
+  bake(pivot, mat)
+  return (u) => {
+    // Park the last shelves *down* inside the bin instead of protruding
+    // through the kitchen floor. Side panels store in the opposite direction.
+    const angle = lerp(1.529, 0, u) - 0.042 * sin(PI * u)
+    if (back) pivot.rotation.x = angle
+    else pivot.rotation.z = -side * angle
+  }
+}
+
 export function createBin(scene) {
   const root = group(scene),
     rand = randomSequence()
-  const film = { value: false }
-  const mat = patina(film)
+  const film = { value: false },
+    mat = patina(film)
   const walls = group(root),
     g = group(root)
   bucket(walls, rand)
   bake(walls, mat, false)
   scraps(g, rand)
-  tower(g)
-  const lift = lifter(root, g, mat)
-  const ladder = steps(root, g, mat)
-  const ids = ['slot', 'fork', 'socket', 'pin']
-  const triggers = ids.map((id) => fitting(root, g, mat, id))
-  for (const s of [-1, 1])
-    pipe(g, s === 1 ? teal : scarlet, paint, 0.052, [
-      [2.6 * s, floor + 0.079, 2.26],
-      [1.77 * s, floor + 0.066, 1.99],
-      [-1.92, floor + 0.06, 1.71 + s * 0.112],
-      [-2.71, floor + 0.076, 1.45],
-    ])
+  const arms = sides.map((side) => clasp(root, g, mat, side))
+  const lifts = sides.map((side) => lidLift(root, g, mat, side))
+  const hoist = ratchet(root, g, mat)
+  const springs = pressureTray(root, g, mat)
+  for (const side of sides) linkage(g, side)
+  const stages = ['foldout', 'wrap', 'crate'].map((id, i) =>
+    sides.map((side) => step(root, g, mat, id, i, side))
+  )
   bake(g, mat)
   const air = skylight(root, rand)
   const start = {}
   let last = -1
   return (s, t, movieMode = false) => {
-    root.visible = movieMode || s.players.some((p) => p.z > -16)
+    root.visible = movieMode || s.players.some((p) => Math.hypot(p.x, p.z) < 19)
     if (!root.visible) return
     film.value = movieMode
-    const flags = movieMode ? {} : s.flags
-    const phase = (key, duration, delay = 0) => {
-      if (!flags[key]) {
+    const f = movieMode ? {} : s.flags
+    const phase = (key, duration) => {
+      if (!f[key]) {
         delete start[key]
         return 0
       }
       if (start[key] === undefined || last > t) start[key] = last < 0 || s.cp > 0 ? t - 2 : t
-      return smoothstep(t - start[key], delay, duration + delay)
+      return smoothstep(t - start[key], 0, duration)
     }
-    lift(phase('open', 0.44))
-    ladder.forEach((step, i) => step(phase('ladder', 0.32, 0.092 * i)))
-    triggers.forEach((trigger, i) =>
-      trigger(phase(i === 3 ? 'ladder' : ids[i], 0.21), t, i < 2 || flags.open, s.players[i % 2])
-    )
+    arms[0](t, s.players[0], f, phase('slot', 0.15))
+    arms[1](t, s.players[1], f, phase('fork', 0.18))
+    for (const lift of lifts) lift(f.pry || 0)
+    hoist(t, s, f, phase('pin', 0.163))
+    springs(s, t, f, movieMode)
+    stages.forEach((pair, i) => {
+      const u = smoothstep(f.compression || 0, 0.12 * i, 0.76 + 0.12 * i)
+      for (const move of pair) move(u)
+    })
     air(t)
     last = t
   }

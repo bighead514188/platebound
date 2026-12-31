@@ -9,7 +9,8 @@ export const NOODLE = 1
 const idle = { x: 0, z: 0, jump: false, act: false, skill: false }
 
 export class Driver {
-  constructor(cp = 0) {
+  constructor(cp = 0, interval = 1) {
+    this.interval = interval
     this.game = createGame(cp)
     this.log = []
     this.visited = [cp]
@@ -62,36 +63,61 @@ export class Driver {
     this.frame(role === BREAD ? input : null, role === NOODLE ? input : null)
   }
 
+  // The WebSocket integration runner uses the same feedback controls, sampled
+  // once per snapshot. Never derive a remote move from the local clock or pose.
+  follow(controls, limit, reason) {
+    for (let i = 0; i <= limit; i += this.interval) {
+      const pair = controls(this.game, i, this.interval)
+      if (!pair) return
+      this.hold(this.interval, ...pair)
+    }
+    assert.fail(`${reason}. ${this.context()}`)
+  }
+
+  pair(a, b) {
+    this.follow((s, i, dt) => (i === 0 ? [a, b] : i === dt ? [] : null), 6, 'Key release')
+  }
+
   tap(role, action = 'act') {
-    this.single(role, { [action]: true })
-    this.frame()
+    const input = { [action]: true }
+    this.pair(role === BREAD ? input : null, role === NOODLE ? input : null)
   }
 
   until(test, maxFrames = 360, reason = 'Timed out') {
-    for (let i = 0; i < maxFrames; ++i) {
-      if (test(this.game)) return
-      this.frame()
-    }
-    assert.ok(test(this.game), `${reason}. ${this.context()}`)
+    this.follow((s) => (test(s) ? null : []), maxFrames, reason + ': ' + test)
   }
 
-  // Only cardinal or diagonal inputs. The destination can be any waypoint
-  // along the route, or the id of a rendered interaction point.
-  move(role, dest, { jump = false, tolerance = 0.2, limit = 360 } = {}) {
-    const target = typeof dest === 'string' ? spots[dest] : dest
-    assert.ok(target, 'Unknown waypoint ' + dest)
-    const axis = (d) => (Math.abs(d) > tolerance ? Math.sign(d) : 0)
-    for (let i = 0; i < limit; ++i) {
-      const p = this.game.players[role]
-      const x = axis(target.x - p.x)
-      const z = axis(target.z - p.z)
-      if (!x && !z) {
-        this.frame()
-        return
-      }
-      this.single(role, { x, z, jump: jump && i === 0 })
-    }
-    assert.fail(`Unreachable waypoint ${JSON.stringify(dest)}. ${this.context()}`)
+  // One controller per side. Players can cover different distances in the
+  // same command and brake independently, including on slippery surfaces.
+  together(left, right, { jump = false, tolerance = 0.2, limit = 360 } = {}) {
+    const targets = [left, right].map((dest) => {
+      if (!dest) return null
+      const target = typeof dest === 'string' ? spots[dest] : dest
+      assert.ok(Number.isFinite(target?.x) && Number.isFinite(target?.z), 'Unknown waypoint ' + dest)
+      return target
+    })
+    this.follow(
+      (s, i, dt) => {
+        if (s.won) return null
+        const axis = (d) => (Math.abs(d) > Math.max(tolerance, dt === 1 ? 0 : 0.23) ? Math.sign(d) : 0)
+        const inputs = targets.map((dest, role) => {
+          if (!dest) return null
+          const p = s.players[role]
+          const x = axis(dest.x - p.x)
+          const z = axis(dest.z - p.z)
+          const hop = i === 0 && (dest.jump ?? jump)
+          return x || z || hop ? { x, z, jump: hop } : null
+        })
+        return inputs.some(Boolean) ? inputs : null
+      },
+      limit,
+      'Unreachable ' + JSON.stringify([left, right])
+    )
+    this.follow((s, i) => (i ? null : []), 3, 'Brake')
+  }
+
+  move(role, dest, options) {
+    this.together(role === BREAD ? dest : null, role === NOODLE ? dest : null, options)
   }
 
   use(role, dest, options) {

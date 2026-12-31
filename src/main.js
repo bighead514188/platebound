@@ -34,7 +34,10 @@ const save = (key, value) => {
   } catch {}
 }
 Object.assign(config, read('options', {}))
-let best = Math.min(checkpoints.length - 1, Math.max(0, Number(read('best', 0)) || 0))
+let best = Math.min(
+  checkpoints.length - 1,
+  Math.max(0, Number(read('best4', Math.min(6, Number(read('best', 0)) || 0))) || 0)
+)
 let demo = null
 let vista = null
 let firstLook = false
@@ -496,6 +499,10 @@ for (const [i, s] of sides.entries()) {
 }
 const softNames = ['硬直', '前端软', '中段软', '前中软', '后端软', '两端软', '中后软', '全软']
 function status(p, i) {
+  if (p.mount)
+    return { union: '密封', drive: '驱动轮', reins: '掌舵', fan: '迎风', clutch: '传动带', cage: '吊篮' }[
+      p.mount
+    ]
   const surface = { frozen: '冰冻', baked: '烘硬' }[p.hard]
   const shape = { fold: '折叠', roll: '卷曲', cut: '半片' }[p.form]
   if (i) return (surface || softNames[p.soft]) + ' · 选' + sectionNames[p.section]
@@ -508,6 +515,9 @@ const discoveries = {
   2: ['软硬', '挂面可分段受热。湿热让它变软，干热让它变硬。'],
   3: ['烘烤', '面包受热后会整体变硬，暂时无法变形。'],
   4: ['切分', '切下的部分也有重量。'],
+  6: ['回温', '温水能化冰。接入机械后，按跳跃松开。'],
+  7: ['悬轨车', '行车时面包控制前后，挂面控制左右。'],
+  8: ['气流', '折起的面包可以借风滑翔。'],
   5: ['冷冻', '冻结会让身体变硬，在冰面上也更难停下。'],
 }
 function teach(html, seconds) {
@@ -592,7 +602,7 @@ function feedback() {
     prevCP = state.cp
     if (!ws && state.cp > best) {
       best = state.cp
-      save('best', best)
+      save('best4', best)
     }
     stamped = sceneTime + 1.4
     if (firstLook && state.cp === 1) {
@@ -714,7 +724,12 @@ function interpolate(now) {
       yaw: q.yaw + (p.yaw - q.yaw) * f,
     }
   })
-  return { ...state, players }
+  const cart = { ...state.cart }
+  if (state.flags.riding && oldSnapshot.flags.riding) {
+    for (const key of ['x', 'y', 'z', 'spin'])
+      cart[key] = oldSnapshot.cart[key] + (cart[key] - oldSnapshot.cart[key]) * f
+  }
+  return { ...state, players, cart }
 }
 function frame(now) {
   requestAnimationFrame(frame)

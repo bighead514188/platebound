@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { checkpoints } from '../src/level.js'
+import { valve } from './route.js'
 import { paddleLoad } from '../src/machinery.js'
 import { createGame, step } from '../src/sim.js'
 import { replay } from '../src/replay.js'
@@ -27,7 +29,7 @@ test('the dial responds to load but reaches its limit only on launch', () => {
   assert.equal(d.game.players[BREAD].wet, false)
   const dry = load()
   assert.ok(dry.occupied && !dry.seated)
-  d.use(NOODLE, 'tap')
+  valve(d)
   d.move(BREAD, 'bowl')
   d.move(BREAD, 'weight')
   assert.ok(load().target > dry.target)
@@ -51,6 +53,6 @@ test('a first journey contains no instructions, objective markers or solutions i
     assert.doesNotMatch(snapshot, /"(hint|notice|objective|tip|tag|prompt|solution|waypoint|arrow)"\s*:/i)
     assertNoPuzzleAnswers(snapshot)
   }
-  assert.equal(visited.size, 8)
+  assert.equal(visited.size, checkpoints.length)
   assert.ok(s.won)
 })
