@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#09292e">
+  <title>胡闹厨房 · 重返餐盘</title>
+  <link rel="icon" href="/toast.svg">
+  <link rel="preload" as="image" href="/kitchen.webp">
+  <link rel="preload" as="font" href="/title.woff" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <canvas id="world"></canvas>
+  <main id="menu">
+    <div class="illustration"></div><div id="motes"></div>
+    <div id="tools">
+      <button class="circle" id="audio" aria-label="声音" title="声音" data-icon="sound"></button>
+      <button class="circle" id="settings" aria-label="设置" title="设置" data-icon="gear"></button>
+      <button class="circle" id="fullscreen" title="全屏" aria-label="全屏" data-icon="fullscreen"></button>
+    </div>
+    <div class="start">
+      <header>
+        <div class="wordmark">PLATEBOUND</div>
+        <h1>胡闹厨房</h1>
+        <div class="subtitle">重返餐盘</div>
+      </header>
+      <nav id="choices">
+        <button class="primary" id="local"><i data-icon="users"></i><span>同屏双人</span></button>
+        <button id="online"><i data-icon="globe"></i><span>联机合作</span></button>
+        <button id="guide"><i data-icon="pad"></i><span>操作指南</span></button>
+      </nav>
+    </div>
+    <footer><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 确认</span></footer>
+    <small class="version">DEMO　/　1.0</small>
+  </main>
+  <section id="hud" hidden>
+    <button id="demobar" hidden>实机演示　×</button>
+    <div id="division"></div>
+    <div class="side bread"></div><div class="side noodle"></div>
+    <button id="pause" title="暂停 · Esc" aria-label="暂停" class="circle" data-icon="pause"></button>
+    <div id="location"></div><div id="note"></div>
+  </section>
+  <section id="cinema" hidden><span id="line"></span><button id="skip">跳过 <kbd>空格</kbd></button></section>
+  <dialog id="modal" aria-labelledby="panelTitle"></dialog>
+  <div id="load" hidden><img src="/toast.svg" alt=""> 正在准备后厨…</div>
+  <noscript>请启用 JavaScript 来运行游戏。</noscript>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

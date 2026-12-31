@@ -1,0 +1,878 @@
+import * as T from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { createActor, createChef } from './actors.js'
+import { spots, sweeps } from './level.js'
+
+const { PI, sin, cos } = Math
+const right = PI / 2,
+  tau = PI * 2
+const V = (x, y, z) => new T.Vector3(x, y, z)
+const teal = 0x255054,
+  jade = 0x2f836f,
+  ink = 0x292d2f,
+  steel = 0x929da2
+const silver = 0xd8dfdf,
+  gold = 0xc7a269,
+  copper = 0xb77b58,
+  white = 0xe6ddc6
+const crimson = 0x953829,
+  wood = 0x693e29,
+  lemon = 0xd0ac74
+const skin = 0xbb321e,
+  herb = 0x457032,
+  vein = 0x899554,
+  moss = 0x39562a
+const porcelain = 0xf1eee5,
+  frost = 0xc1d9db,
+  water = 0x577a70
+
+// A shared atlas retains a single draw per subassembly. The green and blue
+// channels of the surface map hold microsurface roughness and metallic response.
+function atelierFinish() {
+  const size = 256,
+    w = size * 4,
+    h = size * 2
+  const color = new Uint8ClampedArray(w * h * 4)
+  const surface = new Uint8ClampedArray(color.length)
+  let seed = 153
+  const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+  for (let j = 0; j < size; ++j) {
+    const line = rand() - 0.5
+    for (let i = 0; i < size; ++i) {
+      const grain = rand() - 0.5
+      const scratch = line * 0.7 + grain * 0.3 + sin(i * 0.05 + j * 7.12) * 0.15
+      const patina = cos(i * 0.09 + sin(j * 0.07)) * sin(j * 0.046 + cos(i * 0.014))
+      const woodline = j * 0.44 + 3.2 * sin(0.027 * j + i * 0.018) + 0.53 * sin(i * 0.027)
+      const write = (slot, value, rough, metal) => {
+        const offset = 4 * ((j + (slot >> 2) * size) * w + (slot % 4) * size + i)
+        color[offset] = color[offset + 1] = color[offset + 2] = value
+        color[offset + 3] = 255
+        surface[offset + 1] = rough
+        surface[offset + 2] = metal
+        surface[offset + 3] = 255
+      }
+      write(0, 212 + grain * 62 + patina * 12, 150 - grain * 65, 87)
+      write(1, 223 + scratch * 69 + patina * 7, 77 - scratch * 80, 202)
+      write(2, 215 + scratch * 44 + patina * 20, 94 - scratch * 55 + patina * 27, 187)
+      write(3, 197 + 32 * sin(woodline) + 19 * sin(3.62 * woodline) + scratch * 80, 108 + grain * 36, 6)
+      write(4, 218 + grain * 35 + patina * 17, 78 + 29 * patina + grain * 49, 0)
+      write(5, 249 + grain * 11, 51 + grain * 7, 0)
+      write(6, 217 + grain * 55 + patina * 24, 150 + grain * 90, 12)
+      write(7, 222 + 28 * sin(patina * 9) + grain * 11, 32 + patina * 21, 51)
+    }
+  }
+  const atlas = (bytes) => {
+    const tex = new T.DataTexture(new Uint8Array(bytes.buffer), w, h)
+    tex.magFilter = T.LinearFilter
+    tex.minFilter = T.LinearMipMapLinearFilter
+    tex.generateMipmaps = true
+    tex.needsUpdate = true
+    return tex
+  }
+  const channels = atlas(surface)
+  return new T.MeshStandardMaterial({
+    vertexColors: true,
+    map: atlas(color),
+    roughness: 1,
+    roughnessMap: channels,
+    metalness: 1,
+    metalnessMap: channels,
+  })
+}
+function finishSlot(c) {
+  if (c === steel || c === silver) return 1
+  if (c === gold || c === copper) return 2
+  if (c === wood || c === lemon) return 3
+  if (c === skin || c === herb || c === vein || c === moss) return 4
+  if (c === porcelain || c === white) return 5
+  if (c === frost) return 6
+  if (c === water) return 7
+  return 0
+}
+const paint = atelierFinish()
+const lit = new T.MeshBasicMaterial({ vertexColors: true })
+const ballGeo = new T.SphereGeometry(1, 10, 7)
+
+// Feathered contact shadows stay readable when dynamic shadows are disabled.
+// The same falloff texture gives the plume of hot steam a soft edge.
+function softFalloff() {
+  const rgba = new Uint8Array(64 * 64 * 4)
+  for (let j = 0; j < 64; j++)
+    for (let i = 0; i < 64; i++) {
+      const r = Math.hypot(i - 31.5, j - 31.5) / 31.5
+      const a = (1 - T.MathUtils.smoothstep(r, 0, 1)) ** 1.45
+      rgba.set([255, 255, 255, Math.round(255 * a)], 4 * (j * 64 + i))
+    }
+  const texture = new T.DataTexture(rgba, 64, 64)
+  texture.minFilter = texture.magFilter = T.LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+const falloff = softFalloff()
+const shade = new T.MeshBasicMaterial({
+  map: falloff,
+  color: 0x1a110c,
+  vertexColors: true,
+  depthWrite: false,
+  transparent: true,
+})
+function contacts(parent, footprints) {
+  const planes = footprints.map(([x, y, z, w, d, opacity]) => {
+    const plane = new T.PlaneGeometry(w, d).rotateX(-right).translate(x, y, z)
+    const tint = new Float32Array(16).fill(1)
+    for (let i = 0; i < 4; ++i) tint[i * 4 + 3] = opacity
+    plane.setAttribute('color', new T.BufferAttribute(tint, 4))
+    return plane
+  })
+  mesh(parent, mergeGeometries(planes), shade)
+}
+
+function group(parent, x = 0, y = 0, z = 0) {
+  const item = new T.Group()
+  item.position.set(x, y, z)
+  parent.add(item)
+  return item
+}
+function mesh(parent, geo, material, x = 0, y = 0, z = 0) {
+  const shape = new T.Mesh(geo, material)
+  shape.position.set(x, y, z)
+  shape.receiveShadow = shape.castShadow = !material.isMeshBasicMaterial
+  parent.add(shape)
+  return shape
+}
+
+// Bake each rigid subassembly into one draw call, including its bevels and trim.
+function batch(parent, material = paint) {
+  const parts = []
+  function add(geometry, c, x, y, z, rx = 0, ry = 0, rz = 0) {
+    const geo = geometry.index ? geometry.toNonIndexed() : geometry
+    geo.rotateX(rx).rotateY(ry).rotateZ(rz).translate(x, y, z)
+    const { uv, normal, color } = geo.attributes
+    const slot = finishSlot(c)
+    const colors = new Float32Array(geo.attributes.position.count * 3)
+    const tint = new T.Color(c)
+    for (let j = 0; j < uv.count; ++j) {
+      const u = T.MathUtils.clamp(uv.getX(j), 0, 1)
+      const v = T.MathUtils.clamp(uv.getY(j), 0, 1)
+      uv.setXY(j, ((slot % 4) + 0.032 + 0.936 * u) / 4, ((slot >> 2) + 0.032 + 0.936 * v) / 2)
+      const ao = material === paint ? 0.9 + 0.1 * normal.getY(j) : 1
+      colors[j * 3] = tint.r * ao * (color ? color.getX(j) : 1)
+      colors[j * 3 + 1] = tint.g * ao * (color ? color.getY(j) : 1)
+      colors[j * 3 + 2] = tint.b * ao * (color ? color.getZ(j) : 1)
+    }
+    geo.setAttribute('color', new T.BufferAttribute(colors, 3))
+    parts.push(geo)
+  }
+  return {
+    add,
+    box(c, x, y, z, w, h, d, r = 0, ...rot) {
+      const geo = r ? new RoundedBoxGeometry(w, h, d, 1, r) : new T.BoxGeometry(w, h, d)
+      add(geo, c, x, y, z, ...rot)
+    },
+    egg(c, x, y, z, a, b = a, d = a, ...rot) {
+      add(ballGeo.clone().scale(a, b, d), c, x, y, z, ...rot)
+    },
+    drum(c, x, y, z, r, h, ...rot) {
+      add(new T.CylinderGeometry(r, r, h, r > 1 ? 44 : 16), c, x, y, z, ...rot)
+    },
+    ring(c, x, y, z, r, thickness, rx = right) {
+      add(new T.TorusGeometry(r, thickness, 7, r > 1 ? 52 : 24), c, x, y, z, rx)
+    },
+    path(c, r, points) {
+      const curve = new T.CatmullRomCurve3(points.map((p) => V(...p)))
+      add(new T.TubeGeometry(curve, points.length * 3, r, 8), c, 0, 0, 0)
+    },
+    finish() {
+      return mesh(parent, mergeGeometries(parts), material)
+    },
+  }
+}
+
+// Small local instanced particle systems. No texture downloads or per-frame objects.
+function spray(parent, geometry, colors, count, opacity, sample) {
+  const material = new T.MeshBasicMaterial({
+    transparent: opacity < 1,
+    opacity,
+    depthWrite: opacity === 1,
+  })
+  if (geometry.type === 'PlaneGeometry') material.map = falloff
+  const cloud = new T.InstancedMesh(geometry, material, count)
+  const particle = new T.Object3D()
+  cloud.frustumCulled = false
+  for (let i = 0; i < count; ++i) cloud.setColorAt(i, new T.Color(colors[i % colors.length]))
+  parent.add(cloud)
+  cloud.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  return (t) => {
+    for (let i = 0; i < count; ++i) {
+      sample(particle, t, i, i * 2.39996)
+      particle.updateMatrix()
+      cloud.setMatrixAt(i, particle.matrix)
+    }
+    cloud.instanceMatrix.needsUpdate = true
+  }
+}
+
+function oven(parent) {
+  const root = group(parent, 0, 0, spots.ovenL.z)
+  const b = batch(root),
+    bulbs = batch(root, lit),
+    gate = batch(root)
+  const beaconMaterial = new T.MeshBasicMaterial({ vertexColors: true })
+  const lamps = batch(root, beaconMaterial)
+  const dial = []
+  contacts(root, [
+    [-4.8, 0.01, 0, 4.78, 9, 0.79],
+    [4.8, 0.01, 0, 4.78, 9, 0.79],
+    [spots.spray.x, 0.013, spots.spray.z - root.position.z, 3.87, 3.54, 0.81],
+  ])
+  // The optional rinse sprayer is offset from the main left lane.
+  const tapX = spots.spray.x,
+    tapZ = spots.spray.z - root.position.z
+  b.drum(steel, tapX, 0.042, tapZ, 0.961, 0.079)
+  b.drum(water, tapX, 0.086, tapZ, 0.859, 0.027)
+  b.ring(silver, tapX, 0.105, tapZ, 0.715, 0.017)
+  b.path(copper, 0.094, [
+    [-5.62, 0, tapZ],
+    [-5.62, 1.73, tapZ],
+    [-5.55, 2.09, tapZ],
+    [-5.11, 2.22, tapZ],
+    [tapX, 2.14, tapZ],
+    [tapX, 1.928, tapZ],
+  ])
+  b.drum(gold, -5.62, 0.72, tapZ, 0.161, 0.28)
+  b.drum(ink, tapX, 1.888, tapZ, 0.328, 0.147)
+  b.drum(jade, tapX, 1.83, tapZ, 0.341, 0.058)
+  const drops = spray(root, new T.SphereGeometry(1, 6, 4), [0xa1bdc8, 0xd5e9e8], 22, 0.8, (p, t, i, a) => {
+    const h = (t * 1.84 + i * 0.283) % 1
+    const radius = 0.147 + 0.396 * h
+    p.position.set(tapX + radius * sin(a), 1.763 - 1.64 * h * h, tapZ + radius * cos(a))
+    p.scale.set(0.031, 0.046 + 0.073 * h, 0.031)
+  })
+  b.box(ink, 0, 0.009, 0, 9.2, 0.065, 4.55, 0.03)
+  for (const side of [-1, 1]) {
+    const x = side * 4.8
+    b.box(ink, x, 0.92, 0, 1.58, 1.92, 4.9, 0.22)
+    b.box(teal, x, 1.09, 0, 1.63, 1.84, 4.8, 0.2)
+    b.box(steel, x, 1.9, 0, 1.64, 0.19, 4.85, 0.087)
+    b.box(ink, x, 2.01, 0, 1.48, 0.12, 4.72, 0.056)
+    b.box(ink, x, 1.04, 2.414, 1.19, 1.59, 0.09, 0.045)
+    b.drum(steel, x, 1.294, 2.47, 0.495, 0.09, right)
+    b.drum(white, x, 1.294, 2.53, 0.431, 0.048, right)
+    b.ring(silver, x, 1.294, 2.554, 0.444, 0.027, 0)
+    for (let i = 0; i < 4; i++) {
+      b.drum(silver, x + (i % 2 ? 0.542 : -0.542), i < 2 ? 1.786 : 0.306, 2.461, 0.03, 0.019, right)
+    }
+    for (let j = -16; j <= 16; j++) {
+      const a = j * 0.122
+      b.box(ink, x + 0.377 * sin(a), 1.294 + 0.377 * cos(a), 2.559, 0.009, 0.034, 0.01, 0, 0, 0, -a)
+    }
+    for (let j = -4; j <= 4; j++) {
+      const a = j * 0.485
+      b.box(
+        j < 3 ? ink : crimson,
+        x + 0.337 * sin(a),
+        1.294 + 0.337 * cos(a),
+        2.56,
+        0.03,
+        0.083,
+        0.02,
+        0,
+        0,
+        0,
+        -a
+      )
+    }
+    const needle = group(root, x, 1.294, 2.583)
+    const n = batch(needle)
+    n.box(crimson, 0, 0.138, 0, 0.055, 0.32, 0.04, 0.018)
+    n.drum(ink, 0, 0, 0, 0.073, 0.071, right)
+    n.finish()
+    dial.push(needle)
+    for (let i = -1; i <= 1; ++i) lamps.egg(white, x + 0.26 * i, 0.54, 2.5, 0.09, 0.09, 0.05)
+    for (let j = -4; j <= 4; j++) b.box(ink, x, 2.075, j * 0.43, 0.82, 0.02, 0.17)
+    b.box(ink, side * 3.9, 0.84, 0, 0.18, 1.6, 4.48, 0.07)
+    for (let j = 0; j < 4; j++) {
+      const y = 0.28 + 0.38 * j
+      bulbs.drum(j % 2 ? 0xff6728 : gold, side * 3.78, y, 0, 0.067, 4.25, right)
+    }
+    for (const offset of [-1.67, 1.67]) {
+      b.box(steel, side * 2 + offset, 0.085, 0, 0.128, 0.084, 4.29, 0.04)
+    }
+    for (let j = -5; j <= 5; j++) {
+      b.drum(steel, side * 2, 0.046, j * 0.38, 0.063, 3.31, 0, 0, right)
+      if (j < 5) bulbs.box(0xcd4d1f, side * 2, 0.055, (j + 0.5) * 0.38, 3.18, 0.012, 0.093)
+    }
+    // A split lifting guard leaves an unobstructed follow camera above it.
+    gate.box(steel, side * 2, 0.564, 2, 3.76, 1.12, 0.21, 0.036)
+    gate.box(ink, side * 2, 0.545, 2.105, 3.37, 0.76, 0.07, 0.028)
+    for (let j = -2; j <= 2; j++) {
+      gate.box(0xb94117, side * 2, 0.556 + 0.129 * j, 2.153, 3.184, 0.034, 0.027)
+    }
+    for (let j = -8; j <= 8; j++) {
+      gate.box(ink, side * 2 + 0.18 * j, 0.552, 2.166, 0.031, 0.716, 0.039)
+    }
+    for (const s of [-1, 1]) {
+      gate.box(steel, side * 2 + s * 1.29, 0.967, 2.201, 0.139, 0.138, 0.368, 0.035)
+    }
+    gate.drum(silver, side * 2, 0.967, 2.366, 0.068, 2.746, 0, 0, right)
+    gate.box(silver, side * 2, 1.093, 2.047, 3.76, 0.11, 0.28, 0.053)
+    lamps.box(white, side * 2, 0.045, 2.37, 3.27, 0.08, 0.112, 0.04)
+  }
+  b.box(ink, 0, 0.43, 0, 0.4, 0.85, 4.59, 0.1)
+  b.box(steel, 0, 0.87, 0, 0.39, 0.119, 4.61, 0.053)
+  b.finish()
+  bulbs.finish()
+  lamps.finish()
+  const hatch = gate.finish()
+  const sparks = spray(root, new T.OctahedronGeometry(), [0xff7f38, 0xffdd7a], 42, 0.83, (p, t, i, a) => {
+    const h = (t * 1.12 + i * 0.233) % 1
+    p.position.set((i % 2 ? -1 : 1) * (3.5 + 0.18 * sin(t * 5 + a)), h * 2.15 + 0.13, sin(a) * 1.78)
+    p.scale.set(0.04, 0.135, 0.043).multiplyScalar(1 - h)
+  })
+  return (s, t) => {
+    beaconMaterial.color.set(s.oven ? 0x51e8ac : 0xf35331)
+    const elapsed = (s.oven ? 3 : 2) - s.ovenLeft
+    const fraction = s.time < 0.16 ? 1 : T.MathUtils.smoothstep(elapsed, 0, 0.16)
+    hatch.position.y = -1.23 * (s.oven ? fraction : 1 - fraction)
+    for (const needle of dial) needle.rotation.z = 1.82 - (s.time % 5) * 0.728
+    sparks(t)
+    drops(t)
+  }
+}
+
+function cleaver(k) {
+  const blade = new T.Shape()
+  blade.moveTo(-0.11, 0.87)
+  blade.lineTo(0.21, 0.92)
+  blade.bezierCurveTo(0.54, 1.25, 2.27, 1.16, 3.29, 1.08)
+  blade.lineTo(3.24, 0.219)
+  blade.quadraticCurveTo(2.01, -0.036, 0.22, 0.048)
+  blade.lineTo(0.19, 0.492)
+  blade.quadraticCurveTo(0.158, 0.64, -0.11, 0.62)
+  blade.closePath()
+  const hole = new T.Path()
+  hole.absarc(3.05, 0.862, 0.104, 0, tau, true)
+  blade.holes.push(hole)
+  const geo = new T.ExtrudeGeometry(blade, {
+    bevelEnabled: true,
+    bevelThickness: 0.018,
+    bevelSize: 0.013,
+    bevelSegments: 2,
+    curveSegments: 8,
+    depth: 0.048,
+  })
+  const { position, uv } = geo.attributes
+  const shades = new Float32Array(position.count * 3)
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i),
+      y = position.getY(i)
+    uv.setXY(i, (x + 0.2) / 3.57, (y + 0.08) / 1.38)
+    const v = 1.24 - 0.62 * T.MathUtils.smoothstep(y, 0.11, 1.25)
+    shades.set([v * 0.92, v, v * 1.024], i * 3)
+  }
+  geo.setAttribute('color', new T.BufferAttribute(shades, 3))
+  k.add(geo, silver, 0, 0, -0.025)
+  // Hone the curved edge along the bottom of the blade.
+  for (const sign of [-1, 1]) {
+    const bevel = new T.PlaneGeometry(3.012, 0.108, 26, 1)
+    const vertices = bevel.attributes.position
+    for (let j = 0; j < vertices.count; j++) {
+      const q = vertices.getX(j) / 3.012 + 0.5
+      const up = vertices.getY(j) > 0 ? 1 : 0
+      const y = 0.048 * (1 - q) ** 2 - 0.072 * q * (1 - q) + 0.219 * q * q
+      vertices.setXYZ(j, 0.223 + 3.012 * q, y - 0.024 + up * 0.099, sign * (0.024 + up * 0.021))
+    }
+    bevel.computeVertexNormals()
+    k.add(bevel, white, 0, 0, 0)
+  }
+  k.ring(steel, 0.57, 0.822, 0.045, 0.114, 0.012, 0)
+  for (let i = -1; i <= 1; i++) k.box(steel, 0.57 + 0.043 * i, 0.822, 0.047, 0.019, 0.12, 0.012, 0, 0, 0, 0.2)
+  k.box(wood, -0.898, 0.761, 0, 1.864, 0.416, 0.314, 0.112)
+  k.box(gold, -0.033, 0.762, 0, 0.083, 0.416, 0.32, 0.036)
+  for (let i = 0; i < 3; i++) {
+    k.drum(gold, -0.394 - 0.54 * i, 0.764, 0.148, 0.049, 0.042, right)
+    k.drum(steel, -0.394 - 0.54 * i, 0.764, 0.173, 0.025, 0.013, right)
+  }
+}
+
+function prep(parent) {
+  const b = batch(parent)
+  const knife = spots.knife
+  const blade = group(parent, knife.x - 1.68, 0.27, knife.z - 0.35)
+  const k = batch(blade)
+  // A swing cutter with a sharpened bevel, brass rivets and a hardwood grip.
+  cleaver(k)
+  k.finish()
+  b.box(wood, knife.x - 1.68, 0.21, knife.z - 0.35, 0.55, 0.44, 0.7, 0.1)
+  b.drum(gold, knife.x - 1.68, 0.25, knife.z + 0.016, 0.155, 0.079, right)
+  b.drum(ink, knife.x, 0.045, knife.z, 1.17, 0.08)
+  b.ring(gold, knife.x, 0.122, knife.z, 1.08, 0.043)
+  for (let j = 0; j < 12; j++) {
+    const a = (j * tau) / 12
+    b.drum(silver, knife.x + 1.08 * sin(a), 0.164, knife.z + 1.08 * cos(a), 0.024, 0.014)
+  }
+  const button = mesh(
+    parent,
+    new T.CylinderGeometry(0.98, 1, 0.16, 36),
+    new T.MeshStandardMaterial({ roughness: 0.39, metalness: 0.24 }),
+    knife.x,
+    0.1,
+    knife.z
+  )
+  const half = createActor(0)
+  parent.add(half.root)
+  half.root.position.set(knife.x - 0.39, 0.127, knife.z + 0.32)
+  half.root.rotation.y = -0.21
+  const crumb = { form: 'slice', hard: 'baked', ground: true }
+  const knob = group(parent, 1, 0.45, -54.9),
+    handle = batch(knob)
+  handle.path(gold, 0.083, [
+    [-0.79, -0.38, -0.08],
+    [-0.79, -0.05, 0],
+    [-0.62, 0, 0],
+    [0.62, 0, 0],
+    [0.79, -0.05, 0],
+    [0.79, -0.38, -0.08],
+  ])
+  handle.drum(copper, 0, 0, 0, 0.123, 1.16, 0, 0, right)
+  for (const s of [-1, 1]) {
+    handle.drum(wood, 0.79 * s, -0.39, -0.08, 0.227, 0.127)
+    handle.drum(gold, 0.79 * s, -0.305, -0.08, 0.163, 0.06)
+    handle.drum(gold, 0.54 * s, 0, 0, 0.133, 0.069, 0, 0, right)
+  }
+  for (let j = -9; j <= 9; j++) {
+    handle.drum(gold, 0.052 * j, 0, 0, 0.13, 0.009, 0, 0, right)
+  }
+  handle.finish()
+  // Flush stove insert. The lip is low enough to see the feet of the noodle.
+  const { x, z } = spots.boil
+  b.drum(ink, x, 0.032, z, 1.39, 0.08)
+  b.drum(0xa54e25, x, 0.084, z, 1.25, 0.093)
+  b.drum(copper, x, 0.165, z, 1.096, 0.217)
+  b.drum(water, x, 0.282, z, 1.021, 0.018)
+  b.ring(silver, x, 0.284, z, 1.055, 0.049)
+  b.ring(gold, x, 0.201, z, 1.097, 0.027)
+  for (let i = 0; i < 8; i++) {
+    const a = (tau * i) / 8
+    b.box(ink, x + 1.25 * sin(a), 0.128, z + 1.25 * cos(a), 0.123, 0.128, 0.267, 0.029, 0, a)
+  }
+  b.ring(0x9aafa5, x, 0.292, z, 0.847, 0.014)
+  b.drum(steel, x + 1.217, 0.22, z, 0.163, 0.42, 0, 0, right)
+  b.box(wood, x + 2.05, 0.23, z, 1.45, 0.274, 0.41, 0.123)
+  b.drum(gold, x + 2.469, 0.363, z, 0.071, 0.031)
+  // Herbs and a few crumbs on the cutting board give the tools scale.
+  for (let j = 0; j < 20; ++j) {
+    const a = 2.39996 * j
+    const size = 0.028 + 0.044 * Math.abs(sin(a * 0.72))
+    b.egg(
+      j % 3 ? 0xf9c25d : 0x944824,
+      knife.x + 1.53 * sin(a),
+      size * 0.47,
+      knife.z + 1.33 * cos(a),
+      size,
+      size * 0.58,
+      size * 0.85
+    )
+  }
+  garnish(b, -4.75, -50.4, -0.198)
+  garnish(b, -5.08, -51.05, 0.73)
+  b.finish()
+  contacts(parent, [
+    [x, 0.014, z, 5.8, 5.38, 0.81],
+    [x + 1.87, 0.014, z, 3.93, 0.91, 0.36],
+    [knife.x, 0.012, knife.z, 4.64, 4.58, 0.81],
+    [knife.x - 1.68, 0.01, knife.z - 0.35, 1.9, 1.87, 0.48],
+    [-4.75, 0.011, -50.4, 1.88, 1.58, 0.79],
+    [-5.08, 0.011, -51.05, 1.88, 1.58, 0.79],
+  ])
+  const steam = spray(parent, new T.PlaneGeometry(1, 1), [0xf6efe6, 0xd5e7dd], 19, 0.24, (p, t, i, a) => {
+    const h = (t * 0.394 + i * 0.257) % 1
+    p.position.set(x + 0.487 * sin(a) + 0.235 * cos(h * 4.8), 0.326 + h * 2.237, z + 0.381 * cos(a))
+    p.rotation.set(-0.415, sin(a) * 0.2, 0.167 * cos(7.4 * h))
+    p.scale.set(0.577 + 0.674 * h, 1.028 + h, 1).multiplyScalar(sin(h * PI) ** 0.65)
+  })
+  const foam = spray(parent, new T.SphereGeometry(1, 7, 5), [0xeafffe, 0xcdfdff], 26, 0.36, (p, t, i, a) => {
+    const h = (t * 1.65 + i * 0.251) % 1
+    p.position.set(x + 0.71 * sin(a) + 0.15 * cos(h * 3), 0.29 + h * 0.131, z + 0.65 * cos(a))
+    p.scale.setScalar(sin(h * PI) * 0.063)
+  })
+  return (s, t) => {
+    const [bread, noodle] = s.players
+    const cut = s.flags.cut
+    blade.rotation.z =
+      bread.action === 'knife'
+        ? 0.97 - 0.98 * sin(((0.4 - bread.actionTime) * PI) / 0.4)
+        : 0.97 + 0.039 * cos(t * 2.2)
+    button.material.color.set(cut ? jade : crimson)
+    button.position.y = cut ? 0.033 : 0.093
+    half.root.visible = cut
+    if (cut) half.update(crumb, t)
+    // Match the arc of the hook in the actor's segmented noodle rig.
+    const pull = noodle.action === 'handle' ? T.MathUtils.clamp((1.18 - noodle.actionTime) / 0.85, 0, 1) : 0
+    knob.position.z = -54.9 + 0.7 * (s.flags.drawer ? 1 : pull)
+    foam(t)
+    steam(t)
+  }
+}
+
+function freezer(parent) {
+  const b = batch(parent),
+    lights = batch(parent, lit),
+    rotors = []
+  const z = spots.freezeL.z
+  contacts(parent, [
+    [-2.5, 0.012, z, 6.28, 6.28, 0.65],
+    [2.5, 0.012, z, 6.28, 6.28, 0.65],
+    [-5.3, 0.01, z, 3.39, 8.63, 0.71],
+    [5.3, 0.01, z, 3.39, 8.63, 0.71],
+  ])
+  for (const side of [-1, 1]) {
+    const x = side * 2.5
+    const hatch = group(parent, x, 0.092, z),
+      fan = batch(hatch)
+    b.drum(ink, x, 0.041, z, 1.38, 0.074)
+    b.ring(silver, x, 0.076, z, 1.385, 0.083)
+    lights.ring(0x85b3c1, x, 0.093, z, 1.245, 0.056)
+    fan.drum(silver, 0, 0, 0, 0.215, 0.106)
+    for (let i = 0; i < 6; i++) {
+      const a = (i * tau) / 6
+      fan.egg(i % 2 ? silver : steel, 0.64 * sin(a), 0, 0.64 * cos(a), 0.21, 0.042, 0.52, 0, a + 0.34, 0)
+    }
+    fan.finish()
+    rotors.push(hatch)
+    for (let k = 1; k <= 5; k++) b.ring(steel, x, 0.16, z, k * 0.228, 0.018)
+    for (let j = 0; j < 3; j++) b.box(steel, x, 0.17, z, 2.61, 0.037, 0.031, 0, 0, (j * PI) / 3)
+    const wall = side * 5.3
+    b.box(teal, wall, 0.837, z + 0.27, 1.054, 1.831, 4.97, 0.201)
+    b.box(steel, wall, 1.704, z + 0.27, 1.173, 0.281, 5.044, 0.104)
+    b.box(frost, wall, 1.858, z + 0.27, 1.111, 0.162, 4.935, 0.079)
+    for (let j = 0; j < 23; j++) {
+      const length = 0.142 + 0.48 * Math.abs(cos(j * 31.862)) ** 5
+      b.add(
+        new T.ConeGeometry(0.069 + (sin(j) + 1) * 0.036, length, 5),
+        frost,
+        wall - side * 0.511,
+        1.841 - length / 2,
+        z + 0.284 + j * 0.204 - 2.26,
+        PI,
+        0,
+        sin(j) * 0.17
+      )
+    }
+    for (let j = 0; j < 8; j++) {
+      b.box(ink, wall, 0.209 + j * 0.066, z + 2.771, 0.742, 0.044, 0.072)
+    }
+    b.box(ink, wall, 1.02, z + 2.754, 0.82, 0.814, 0.083, 0.038)
+    for (let j = 0; j < 3; j++)
+      lights.box(0x97d2db, wall, 1.021, z + 2.799, 0.641, 0.029, 0.013, 0, 0, 0, (j * PI) / 3)
+    for (let j = 0; j < 5; j++) {
+      lights.box(0x89b3bb, wall - side * 0.53, 0.48 + j * 0.201, z + 0.27, 0.044, 0.061, 3.75)
+    }
+  }
+  b.finish()
+  lights.finish()
+  const flakes = spray(
+    parent,
+    new T.OctahedronGeometry(),
+    [0x9eb8c4, 0xe3eeee, 0xbbd8e3],
+    80,
+    0.69,
+    (p, t, i, a) => {
+      const h = (t * 0.642 + i * 0.1323) % 1
+      p.position.set((i % 2 ? -2.5 : 2.5) + 0.87 * sin(a + h * 4), 0.225 + h * 2.72, z + 0.87 * cos(a + h * 4))
+      p.rotation.set(a + t, 0, a)
+      p.scale.set(0.041, 0.075, 0.041).multiplyScalar(1 - h * h)
+    }
+  )
+  return (s, t) => {
+    rotors[0].rotation.y = t * 7.1
+    rotors[1].rotation.y = -t * 7.1
+    flakes(t)
+  }
+}
+
+function crew(parent) {
+  const b = batch(parent)
+  const updates = sweeps.map((z, index) => {
+    const side = index ? 1 : -1
+    const chef = createChef()
+    parent.add(chef.root)
+    chef.root.scale.setScalar(2.43)
+    chef.root.position.set(side * 9.52, -6, z - 2.38)
+    chef.root.rotation.y = -side * 1.03
+    const brush = group(parent, 0, 0, z)
+    const f = batch(brush)
+    contacts(brush, [[0, 0.012, 0, 6.51, 3.32, 0.67]])
+    f.box(wood, 0, 0.415, 0, 3.13, 0.34, 1.31, 0.145)
+    f.box(index ? teal : crimson, 0, 0.54, 0, 3.05, 0.229, 1.26, 0.11)
+    f.box(gold, 0, 0.537, 0.63, 2.76, 0.097, 0.025)
+    f.box(wood, 0, 0.165, 0, 2.964, 0.271, 1.027)
+    // Splayed natural tampico fibre tufts around a dense dark core.
+    for (let j = 0; j < 46; ++j) {
+      const x = (j - 22.5) * 0.064
+      for (const edge of [-1, 1]) {
+        const length = 0.31 + 0.039 * cos(j * 12.174 + edge)
+        const color = j % 4 === 0 ? 0x976a42 : j % 3 ? lemon : 0xb99062
+        f.add(
+          new T.CylinderGeometry(0.028, 0.049, length, 5),
+          color,
+          x,
+          0.158,
+          edge * (0.539 + 0.031 * sin(j * 45)),
+          -edge * 0.34,
+          0,
+          sin(j) * 0.145
+        )
+      }
+    }
+    for (const s of [-1, 1]) {
+      f.drum(gold, s * 1.19, 0.649, 0, 0.113, 0.053)
+      f.box(steel, s * 1.19, 0.655, 0, 0.134, 0.027, 1.102, 0.013)
+    }
+    f.drum(steel, 0, 0.684, 0, 0.348, 0.099)
+    f.drum(gold, 0, 0.735, 0, 0.251, 0.058)
+    f.egg(copper, 0, 0.728, 0, 0.206, 0.196, 0.211)
+    f.finish()
+    // Floor strips track exactly the leading/trailing limits of the collision box.
+    const warning = new T.MeshBasicMaterial({ color: 0xff4122, toneMapped: false })
+    for (const limit of [-0.75, 0.75]) {
+      mesh(brush, new T.BoxGeometry(3.2, 0.021, 0.075), warning, 0, 0.057, limit)
+    }
+    for (const s of [-1, 1]) {
+      b.box(ink, 0, 0.025, z + 0.867 * s, 11.74, 0.019, 0.113)
+      b.box(steel, 0, 0.038, z + 0.903 * s, 11.74, 0.021, 0.056)
+      for (let j = -4; j <= 4; j++) {
+        b.drum(silver, j * 1.356, 0.042, z + 0.847 * s, 0.029, 0.021)
+      }
+    }
+    const staff = mesh(
+      parent,
+      new T.CylinderGeometry(0.103, 0.085, 1, 14),
+      new T.MeshStandardMaterial({ color: 0x925933 })
+    )
+    const hand = V(),
+      tip = V(),
+      delta = V(),
+      up = V(0, 1, 0)
+    return (s, t) => {
+      const x = s.chefs[index]
+      chef.update(t + index * 2)
+      chef.root.rotation.y = -side * (1.11 - x * side * 0.039)
+      chef.head.rotation.x += 0.234
+      const arm = chef.arms[index]
+      arm.rotation.x = -0.75 - (0.18 * side * x) / 4.4
+      arm.rotation.z = side * 0.267
+      arm.localToWorld(hand.set(side * 0.236, -0.928, 0.995))
+      warning.color.setRGB(1, 0.13 + 0.1 * sin(9 * t), 0.025)
+      brush.position.x = x
+      tip.set(x, 0.713, z)
+      delta.subVectors(hand, tip)
+      staff.scale.y = delta.length() + 0.58
+      staff.quaternion.setFromUnitVectors(up, delta.normalize())
+      staff.position.lerpVectors(tip, hand, 0.5).addScaledVector(delta, 0.29)
+    }
+  })
+  b.finish()
+  return (s, t) => {
+    for (const update of updates) update(s, t)
+  }
+}
+
+// A rippled, folded leaf with a raised midrib. The same profile is scaled
+// down for the sepals and rotated around the dimple at each tomato stem.
+function leaf(b, x, y, z, angle, length, width, rise, tint, small = false) {
+  const geo = new T.PlaneGeometry(1, 1, small ? 2 : 6, small ? 4 : 13)
+  const { position } = geo.attributes
+  const colors = new Float32Array(position.count * 3)
+  for (let i = 0; i < position.count; i++) {
+    const u = position.getX(i) * 2
+    const v = 0.5 - position.getY(i)
+    const contour = Math.max(0.006, sin(PI * v)) ** 0.84
+    const pucker = 0.033 * width * sin(28 * v + angle + u * 1.41)
+    const h = rise * contour - 0.081 * width * Math.abs(u) * contour + pucker
+    position.setXYZ(i, (u * width * 0.5 + 0.023 * length * sin(angle)) * contour, h, length * v)
+    const value = 0.648 + 0.484 * v + 0.094 * cos(u * 6 + v * 34)
+    colors.set([value, value, value * 0.93], i * 3)
+  }
+  geo.setAttribute('color', new T.BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  b.add(geo, tint, x, y, z, 0, angle)
+  if (small) return
+  const central = []
+  for (let j = 0; j <= 5; j++) {
+    const v = j * 0.167
+    central.push([
+      x + sin(angle) * length * v,
+      y + 0.008 + rise * sin(PI * v) ** 0.84,
+      z + cos(angle) * length * v,
+    ])
+  }
+  b.path(vein, 0.007, central)
+}
+
+function garnish(b, x, z, a) {
+  const radius = 0.319 + 0.052 * cos(7 * a)
+  const flesh = new T.SphereGeometry(1, 26, 16)
+  const { position } = flesh.attributes
+  const colors = new Float32Array(position.count * 3)
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i)
+    const theta = Math.atan2(position.getX(i), position.getZ(i))
+    const rib = 0.038 * sin(theta * 6 + a) * y * y
+    const r = radius * (1 + rib + 0.038 * y)
+    const height = radius * (y - 0.135 * Math.max(y, 0) ** 10)
+    position.setXYZ(i, position.getX(i) * r, height, position.getZ(i) * r * 0.967)
+    const warmth = 0.943 + 0.21 * y + 0.079 * sin(theta * 6 + a)
+    colors.set([warmth, warmth * (1 + 1.58 * Math.max(0, y) ** 4), warmth * 0.93], i * 3)
+  }
+  flesh.setAttribute('color', new T.BufferAttribute(colors, 3))
+  flesh.computeVertexNormals()
+  b.add(flesh, skin, x, 0.084 + radius, z)
+  const stem = 0.097 + radius * 1.88
+  for (let j = 0; j < 5; ++j) leaf(b, x, stem, z, a + (j * tau) / 5, radius * 0.716, 0.076, 0.031, moss, true)
+  b.add(new T.CylinderGeometry(0.024, 0.044, 0.128, 7), moss, x, stem + 0.047, z, 0.361, a, -0.238)
+  for (let j = -1; j <= 1; ++j) {
+    const f = a + j * 0.761
+    const u = 0.5 + 0.5 * sin(f * 13)
+    leaf(
+      b,
+      x,
+      0.106 + 0.012 * j,
+      z,
+      f,
+      0.743 + u * 0.301,
+      0.361 + u * 0.145,
+      0.129 + 0.064 * u,
+      j ? moss : herb
+    )
+  }
+  // Toasted pepper and salt flecks speckled around the garnish.
+  for (let j = 0; j < 8; j++) {
+    const angle = j * 2.673 + a
+    const distance = 0.473 + 0.37 * cos(angle * 4.18)
+    b.add(
+      new T.DodecahedronGeometry(0.016 + 0.008 * sin(j * 3.7)),
+      j % 3 ? 0x352416 : 0xd5be8d,
+      x + distance * sin(angle),
+      0.086,
+      z + distance * cos(angle)
+    )
+  }
+}
+
+function table(parent) {
+  const root = group(parent, 0, 0, spots.plateL.z)
+  const b = batch(root)
+  const shadows = [[0, 0.011, 0, 12.08, 12.08, 0.76]]
+  b.drum(porcelain, 0, 0.026, 0, 3.345, 0.092)
+  const outline = [
+    [3.23, 0],
+    [3.29, 0.004],
+    [4.135, 0.231],
+    [4.164, 0.304],
+    [4.11, 0.348],
+    [3.872, 0.308],
+    [3.428, 0.123],
+    [3.268, 0.069],
+    [3.18, 0.068],
+  ]
+  b.add(
+    new T.LatheGeometry(
+      outline.map(([r, y]) => new T.Vector2(r, y)),
+      96
+    ),
+    porcelain,
+    0,
+    0,
+    0
+  )
+  b.ring(gold, 0, 0.342, 0, 4.074, 0.019)
+  b.ring(0x27444c, 0, 0.281, 0, 3.806, 0.016)
+  b.ring(gold, 0, 0.249, 0, 3.731, 0.011)
+  for (const sign of [-1, 1]) {
+    garnish(b, sign * 2.572, -0.753 + sign * 0.262, sign * -0.491)
+    garnish(b, sign * 2.189, 1.586 - sign * 0.106, sign * -1.862)
+    shadows.push(
+      [sign * 2.572, 0.081, -0.753 + sign * 0.262, 1.342, 1.284, 0.64],
+      [sign * 2.189, 0.081, 1.586 - sign * 0.106, 1.293, 1.247, 0.66],
+      [sign * 4.918, 0.01, 1.411, 1.081, 7.628, 0.51],
+      [sign * 4.859, 0.015, -1.866, 1.434, 5.464, 0.46]
+    )
+    // Polished flatware.
+    b.box(silver, sign * 4.918, 0.081, 1.414, 0.309, 0.154, 4.22, 0.076)
+    b.box(steel, sign * 4.918, 0.147, 1.638, 0.188, 0.026, 3.319, 0.012)
+    b.egg(silver, sign * 4.918, 0.083, 3.366, 0.219, 0.081, 0.378)
+    if (sign > 0) {
+      const profile = new T.Shape()
+      profile.moveTo(-0.107, 0)
+      profile.lineTo(0.115, 0)
+      profile.lineTo(0.146, 3.12)
+      profile.bezierCurveTo(0.13, 3.46, -0.643, 3.39, -0.533, 2.56)
+      profile.quadraticCurveTo(-0.303, 1.319, -0.107, 0)
+      b.add(
+        new T.ExtrudeGeometry(profile, {
+          depth: 0.043,
+          bevelSize: 0.018,
+          bevelThickness: 0.01,
+          curveSegments: 8,
+        }),
+        silver,
+        4.918,
+        0.086,
+        -0.28,
+        -right
+      )
+    } else {
+      b.egg(silver, -4.918, 0.139, -1.081, 0.458, 0.087, 0.637)
+      for (let j = 0; j < 4; j++) {
+        b.add(new T.CylinderGeometry(0.036, 0.084, 2.193, 8), silver, -5.259 + j * 0.227, 0.159, -2.034, -right)
+      }
+    }
+  }
+  b.finish()
+  contacts(root, shadows)
+  const guest = createChef('guest')
+  parent.add(guest.root)
+  guest.root.scale.setScalar(2.44)
+  guest.root.position.set(0, -6, -106.54)
+  const colors = [gold, 0xbe8b56, 0x803e24, 0xcbab68, 0xffedb1]
+  const burst = group(root)
+  const scatter = spray(burst, new T.BoxGeometry(0.076, 0.136, 0.017), colors, 106, 1, (p, t, i, a) => {
+    const u = (t * 0.5 + 0.193 * i) % 1
+    p.position.set(
+      (i % 2 ? -1 : 1) * (4.1 - 3.63 * u) + 1.067 * cos(a),
+      u * (1 - u) * (11 + 13 * Math.abs(sin(a * 11))),
+      sin(a) * 3.332
+    )
+    p.rotation.set(t * 4 + a, a, t * 5 + a)
+    p.scale.setScalar(1 - u ** 5)
+  })
+  return (s, t) => {
+    guest.update(t, 'serve')
+    guest.body.rotation.x += 0.146
+    if (s.won || s.cp === 7) {
+      guest.arms[1].rotation.z = 1.93 + 0.28 * sin(t * 8)
+      guest.arms[1].rotation.x = -0.81
+    }
+    burst.visible = s.won
+    if (s.won) scatter(t)
+  }
+}
+
+export function createFinale(scene) {
+  const sections = [oven, prep, freezer, crew, table].map((build, i) => {
+    const node = group(scene)
+    const update = build(node)
+    const z = [-41.5, -52.5, -65.5, -85, -97][i]
+    return { node, update, z }
+  })
+  return (s, t) => {
+    const a = s.players[0].z,
+      b = s.players[1].z
+    for (const { node, update, z } of sections) {
+      node.visible = z <= Math.max(a, b) + 14 && z >= Math.min(a, b) - 34
+      if (node.visible) update(s, t)
+    }
+  }
+}

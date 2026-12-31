@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.scratch/
+.env*
+*.log
+.DS_Store
+release/

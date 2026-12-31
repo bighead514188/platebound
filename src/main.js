@@ -1,0 +1,639 @@
+import { replay } from './replay.js'
+import { createGame, step, rewind, hint, prompt, sectionNames } from './sim.js'
+import { checkpoints } from './level.js'
+import { icon } from './icons.js'
+import * as sfx from './sfx.js'
+
+const $ = (sel) => document.querySelector(sel)
+const $$ = (sel) => Array.from(document.querySelectorAll(sel))
+const menu = $('#menu'),
+  hud = $('#hud'),
+  cinema = $('#cinema'),
+  modal = $('#modal')
+const sides = $$('.side'),
+  choices = $$('#choices button')
+const config = { music: 0.34, sound: 0.72, quality: 'auto', mute: false }
+const read = (key, defaultValue) => {
+  try {
+    return JSON.parse(localStorage.getItem('plate.' + key)) ?? defaultValue
+  } catch {
+    return defaultValue
+  }
+}
+const save = (key, value) => {
+  try {
+    localStorage.setItem('plate.' + key, JSON.stringify(value))
+  } catch {}
+}
+Object.assign(config, read('options', {}))
+let best = Math.min(checkpoints.length - 1, Math.max(0, Number(read('best', 0)) || 0))
+let demo = null
+let view,
+  loading,
+  selection = 0,
+  phase = 'menu',
+  onBack,
+  paused = false,
+  role = null,
+  ws = null,
+  room = '',
+  unlocked = 0
+let state,
+  oldSnapshot,
+  received = 0,
+  prevEvent = 0,
+  prevCP = 0,
+  stamped = 0,
+  previousInput = '',
+  sent = 0
+let current = 0,
+  lag = 0,
+  introTime = 0,
+  celebrate = 0,
+  sceneTime = 0
+const keys = new Set(),
+  taps = new Set()
+const album = new Audio('/supper.mp3')
+album.loop = true
+function volume() {
+  album.volume = config.mute ? 0 : config.music
+  sfx.setVolume(config.mute ? 0 : config.sound)
+  $('#audio').innerHTML = icon(config.mute ? 'mute' : 'sound')
+  $('#audio').setAttribute('aria-pressed', String(!config.mute))
+  save('options', config)
+}
+function audio() {
+  sfx.unlock()
+  if (album.paused && !config.mute) album.play().catch(() => {})
+}
+function label(el, html) {
+  if (el._html === html) return
+  el.innerHTML = html
+  el._html = html
+}
+for (const el of $$('[data-icon]')) el.innerHTML = icon(el.dataset.icon)
+volume()
+for (let i = 0; i < 34; i++) {
+  const el = document.createElement('i')
+  el.style.cssText =
+    'width:' +
+    (1 + (i % 4)) +
+    'px;aspect-ratio:1;left:' +
+    ((i * 31) % 99) +
+    '%;top:' +
+    ((i * 19) % 100) +
+    '%;animation-delay:-' +
+    Math.random() * 8 +
+    's;animation-duration:' +
+    (4 + Math.random() * 6) +
+    's'
+  $('#motes').append(el)
+}
+function select(i) {
+  if (selection !== i) sfx.play('focus')
+  selection = i
+  choices.forEach((b, index) => b.classList.toggle('chosen', i === index))
+}
+select(0)
+choices.forEach((el, i) => {
+  el.onpointerenter = el.onfocus = () => select(i)
+})
+document.addEventListener('pointerdown', audio)
+document.addEventListener(
+  'click',
+  (e) => {
+    if (e.target.closest('button')) sfx.play('click')
+  },
+  true
+)
+$('#audio').onclick = () => {
+  config.mute = !config.mute
+  volume()
+  audio()
+}
+$('#fullscreen').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await document.documentElement.requestFullscreen()
+  } catch {
+    panel('全屏不可用', '<p>浏览器限制了全屏显示。可尝试使用浏览器的全屏快捷键。</p>')
+  }
+}
+function close() {
+  if (modal.open) modal.close()
+  onBack = null
+}
+function back() {
+  const fn = onBack
+  close()
+  fn?.()
+}
+modal.oncancel = (e) => {
+  e.preventDefault()
+  back()
+}
+const button = (id, text, main = false) =>
+  '<button class="btn ' + (main ? 'primary' : '') + '" id="' + id + '">' + text + '</button>'
+function panel(title, body, onCancel) {
+  close()
+  onBack = onCancel
+  modal.innerHTML =
+    '<h2 id="panelTitle">' +
+    title +
+    '</h2>' +
+    body +
+    '<button class="circle" id="dismiss" aria-label="关闭">' +
+    icon('close') +
+    '</button>'
+  $('#dismiss').onclick = back
+  modal.showModal()
+}
+function settings(returnTo) {
+  panel(
+    '游戏设置',
+    '<label>背景音乐<input id="music" type="range" min="0" max="100" value="' +
+      config.music * 100 +
+      '"></label>' +
+      '<label>动作音效<input id="sound" type="range" min="0" max="100" value="' +
+      config.sound * 100 +
+      '"></label>' +
+      '<label>画面质量<select id="quality"><option value="auto">自适应</option><option value="high">高清</option><option value="fast">流畅</option></select></label>' +
+      '<p>分屏画面卡顿时，可选择「流畅」来降低分辨率并关闭动态阴影。</p>' +
+      button('done', '完成', true),
+    returnTo
+  )
+  $('#done').onclick = back
+  for (const key of ['music', 'sound'])
+    $('#' + key).oninput = (e) => {
+      config[key] = e.target.value / 100
+      config.mute = false
+      volume()
+      audio()
+      if (key === 'sound') sfx.play('focus')
+    }
+  $('#quality').value = config.quality
+  $('#quality').onchange = (e) => {
+    config.quality = e.target.value
+    volume()
+    view?.setQuality(config.quality)
+  }
+}
+const bindings = [
+  { move: 'WASD', jump: '空格', act: 'E', skill: 'Q' },
+  { move: '方向键', jump: 'J', act: 'K', skill: 'L' },
+]
+const kbd = (s) => '<kbd>' + s + '</kbd>'
+function guide(returnTo) {
+  const rows = [
+    ['移动', 'W A S D', '↑ ← ↓ →'],
+    ['跳跃', '空格', 'J'],
+    ['互动', 'E', 'K'],
+    ['形变 / 选段', 'Q', 'L'],
+  ]
+  panel(
+    '操作指南',
+    '<table><tr><th></th><th>面包 · 1P</th><th>挂面 · 2P</th></tr>' +
+      rows
+        .map(([title, a, b]) => '<tr><td>' + title + '</td><td>' + kbd(a) + '</td><td>' + kbd(b) + '</td></tr>')
+        .join('') +
+      '</table><p>面包能折叠、卷曲，吸水后更重。挂面能选择前端、中段、后端或全身，在火焰和水汽旁改变软硬。</p>' +
+      '<hr><p>联机时双方均用左侧按键，各控制一人。<br>' +
+      kbd('R') +
+      ' 回溯当前存档　' +
+      kbd('Esc') +
+      ' 暂停</p>' +
+      button('done', '知道了', true) +
+      (returnTo ? '' : button('show', '观看通关演示 · 含剧透')),
+    returnTo
+  )
+  if (!returnTo) $('#show').onclick = () => prepare(() => start(0, true, true))
+  $('#done').onclick = back
+}
+$('#settings').onclick = () => settings()
+$('#guide').onclick = () => guide()
+function release() {
+  keys.clear()
+  taps.clear()
+}
+function disconnect() {
+  if (ws) {
+    ws.onclose = ws.onmessage = ws.onerror = ws.onopen = null
+    ws.close()
+    ws = null
+  }
+  role = null
+  room = ''
+}
+function home() {
+  close()
+  disconnect()
+  release()
+  phase = 'menu'
+  paused = false
+  menu.hidden = false
+  hud.hidden = cinema.hidden = true
+  $('#load').hidden = true
+  state = null
+}
+function load() {
+  if (!loading) loading = import('./view.js').then((m) => (view = m.createView($('#world'), config.quality)))
+  return loading
+}
+async function prepare(next) {
+  close()
+  phase = 'loading'
+  $('#load').hidden = false
+  try {
+    await load()
+  } catch (error) {
+    console.error(error)
+    home()
+    panel('后厨加载失败', '<p>请使用支持 WebGL 2 的浏览器并开启硬件加速，然后刷新重试。</p>')
+    return
+  }
+  $('#load').hidden = true
+  next()
+}
+function start(cp = 0, movie = true, automatic = false) {
+  demo = automatic ? replay() : null
+  $('#demobar').hidden = !automatic
+  close()
+  release()
+  menu.hidden = true
+  paused = false
+  unlocked = cp
+  phase = movie ? 'intro' : 'play'
+  state = createGame(cp)
+  prevCP = cp
+  prevEvent = 0
+  oldSnapshot = null
+  previousInput = ''
+  stamped = lag = introTime = celebrate = sceneTime = 0
+  current = performance.now()
+  cinema.hidden = !movie
+  hud.hidden = movie
+  for (let i = 0; i < 2; i++) {
+    const b = bindings[role === null ? i : 0]
+    sides[i].querySelector('.keybar').innerHTML =
+      role === null || role === i
+        ? [
+            [b.move, '移动'],
+            [b.jump, '跳'],
+            [b.act, '互动'],
+            [b.skill, i ? '选段' : '变形'],
+          ]
+            .map(([k, v]) => '<span>' + kbd(k) + v + '</span>')
+            .join('')
+        : '搭档视角'
+  }
+}
+$('#local').onclick = () => {
+  if (best < 1) return prepare(() => start())
+  panel(
+    '同屏双人',
+    '<p>已保存至「' +
+      checkpoints[best].title +
+      '」</p>' +
+      button('again', '继续冒险', true) +
+      button('fromStart', '从头开始')
+  )
+  $('#again').onclick = () => prepare(() => start(best, false))
+  $('#fromStart').onclick = () => prepare(() => start())
+}
+function skip() {
+  cinema.hidden = true
+  hud.hidden = false
+  phase = 'play'
+  current = performance.now()
+  lag = 0
+  release()
+}
+$('#skip').onclick = skip
+function online(message = '') {
+  home()
+  panel(
+    '联机合作',
+    '<p>两台设备打开同一个游戏网址。房主操控面包，搭档操控挂面。</p>' +
+      (message ? '<p class="warn">' + message + '</p>' : '') +
+      button('create', '创建房间', true) +
+      '<hr><input id="roomId" type="text" maxlength="6" placeholder="输入 6 位房间码" autocomplete="off" aria-label="房间码">' +
+      button('join', '加入房间')
+  )
+  $('#create').onclick = () => prepare(() => connect())
+  $('#join').onclick = () => {
+    const code = $('#roomId').value.trim().toUpperCase()
+    if (!/^[A-Z0-9]{6}$/.test(code)) return online('请填写 6 位字母或数字')
+    prepare(() => connect(code))
+  }
+  $('#roomId').onkeydown = (e) => {
+    if (e.key === 'Enter') $('#join').click()
+  }
+}
+$('#online').onclick = () => {
+  if (location.protocol === 'file:')
+    panel('联机合作', '<p>单文件版可直接同屏游玩。两台设备联机时，请打开服务器上的游戏网页，选择联机合作。</p>')
+  else online()
+}
+const send = (payload) => {
+  if (ws?.readyState === 1) ws.send(JSON.stringify(payload))
+}
+function connect(code) {
+  phase = 'waiting'
+  panel('连接中', '<p>正在连接后厨…</p>', home)
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play')
+  const socket = ws
+  setTimeout(() => {
+    if (ws === socket && !room) online('连接超时，请检查游戏服务')
+  }, 10500)
+  ws.onopen = () => send(code ? { type: 'join', code } : { type: 'create' })
+  ws.onclose = () => online('连接已断开，请重新创建或加入房间')
+  ws.onerror = () => online('无法连接房间服务，请确认服务器已启动')
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data)
+    if (m.type === 'room') {
+      room = m.code
+      role = m.role
+      if (role === 0) {
+        panel(
+          '等待搭档',
+          '<p>请把房间码告诉搭档</p><output id="code">' +
+            room +
+            '</output>' +
+            '<p>搭档加入后将直接从垃圾桶开始。<br>你负责面包，用 WASD 移动。</p>' +
+            button('cancel', '离开房间'),
+          home
+        )
+        $('#cancel').onclick = home
+      }
+    } else if (m.type === 'start') start(0, false)
+    else if (m.type === 'state') {
+      oldSnapshot = state
+      state = m.state
+      received = performance.now()
+      unlocked = m.max
+      if (state.time < oldSnapshot.time || state.cp !== oldSnapshot.cp) oldSnapshot = null
+    } else if (m.type === 'pause') setPause(m.paused)
+    else if (m.type === 'left') online('搭档已离开，本次联机已结束')
+    else if (m.type === 'error') online(m.message)
+  }
+}
+function togglePause(value) {
+  if (ws) send({ type: 'pause', paused: value })
+  else setPause(value)
+}
+function setPause(value) {
+  paused = value
+  release()
+  close()
+  if (paused) pausePanel()
+  else current = performance.now()
+}
+function pausePanel() {
+  if (demo) {
+    panel(
+      '通关演示',
+      '<p>正在回放两名玩家的按键，演示不会改动你的存档。</p>' +
+        button('resume', '继续观看', true) +
+        button('home', '结束演示'),
+      () => togglePause(false)
+    )
+    $('#resume').onclick = () => togglePause(false)
+    $('#home').onclick = home
+    return
+  }
+  panel(
+    '冒险暂停',
+    '<p>' +
+      checkpoints[state.cp].goal +
+      '</p>' +
+      button('resume', '继续冒险', true) +
+      button('saves', '回溯存档点') +
+      button('control', '操作指南') +
+      button('prefs', '游戏设置') +
+      button('home', ws ? '离开房间' : '返回主菜单'),
+    () => togglePause(false)
+  )
+  $('#resume').onclick = () => togglePause(false)
+  $('#saves').onclick = () => {
+    panel(
+      '回溯存档点',
+      '<p>两人将一起返回选定的位置。</p><select id="saved">' +
+        checkpoints
+          .slice(0, unlocked + 1)
+          .map(({ title }, i) => '<option value="' + i + '">' + title + '</option>')
+          .join('') +
+        '</select>' +
+        button('reset', '一起回溯', true),
+      pausePanel
+    )
+    $('#saved').value = state.cp
+    $('#reset').onclick = () => {
+      reset(Number($('#saved').value))
+      togglePause(false)
+    }
+  }
+  $('#home').onclick = home
+  $('#control').onclick = () => guide(pausePanel)
+  $('#prefs').onclick = () => settings(pausePanel)
+}
+function reset(cp) {
+  release()
+  if (ws) send({ type: 'rewind', cp })
+  else rewind(state, cp)
+}
+$('#pause').onclick = () => togglePause(true)
+$('#demobar').onclick = home
+function victory() {
+  phase = 'won'
+  const n = Math.round(state.time)
+  panel(
+    '成功上桌！',
+    '<p>「出餐啦！一份烤面包，一份长寿面！」</p><p>两位搭档一起回到了餐盘。<br>本段计时　' +
+      Math.floor(n / 60) +
+      ' 分 ' +
+      (n % 60) +
+      ' 秒</p>' +
+      button('home', '返回主菜单', true),
+    home
+  )
+  $('#home').onclick = home
+}
+
+for (const s of sides)
+  s.innerHTML =
+    '<div class="identity"></div><div class="tag"></div><div class="tip"></div><div class="keybar"></div>'
+const softNames = ['硬直', '前端软', '中段软', '前中软', '后端软', '两端软', '中后软', '全软']
+function status(p, i) {
+  const surface = { frozen: '冰冻', baked: '烘硬' }[p.hard]
+  const shape = { fold: '折叠', roll: '卷曲', cut: '半片' }[p.form]
+  if (i) return (surface || softNames[p.soft]) + ' · 选' + sectionNames[p.section]
+  return [p.wet ? '吸水' : surface, shape].filter(Boolean).join(' · ') || '松软'
+}
+function updateHUD(s) {
+  label($('#location'), checkpoints[s.cp].title)
+  label($('#note'), performance.now() < stamped ? '✓　已存档　' + checkpoints[s.cp].goal : '')
+  s.players.forEach((p, i) => {
+    const names = bindings[role === null ? i : 0]
+    const badge = i === 0 ? '面包' : '挂面'
+    label(
+      sides[i].querySelector('.identity'),
+      '<b>' + (role === i ? '我' : i + 1 + 'P') + '</b> ' + badge + ' <span>' + status(p, i) + '</span>'
+    )
+    const text = prompt(s, i) || hint(s, i)
+    label(
+      sides[i].querySelector('.tip'),
+      '<div>' + text.replace(/\{(jump|act|skill)\}/g, (_, key) => kbd(names[key])) + '</div>'
+    )
+  })
+}
+function feedback() {
+  unlocked = Math.max(unlocked, state.cp)
+  if (state.event !== prevEvent) {
+    sfx.play(state.sound)
+    prevEvent = state.event
+  }
+  if (!demo && state.cp !== prevCP) {
+    prevCP = state.cp
+    if (!ws && state.cp > best) {
+      best = state.cp
+      save('best', best)
+    }
+    stamped = performance.now() + 2400
+  }
+}
+const controls = [
+  ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'Space', 'KeyE', 'KeyQ'],
+  ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyJ', 'KeyK', 'KeyL'],
+]
+function inputs(i) {
+  const gamepad = navigator.getGamepads?.()[i]
+  const active = (k) => keys.has(k) || taps.has(k)
+  const [left, right, up, down, jump, act, skill] = controls[i].map(active)
+  const axis = (j) => (Math.abs(gamepad?.axes[j]) > 0.2 ? gamepad.axes[j] : 0)
+  const button = (j) => !!gamepad?.buttons[j]?.pressed
+  return {
+    x: right - left || axis(0),
+    z: down - up || axis(1),
+    jump: jump || button(0),
+    act: act || button(2),
+    skill: skill || button(3),
+  }
+}
+window.addEventListener('blur', release)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    release()
+    album.pause()
+    if (phase === 'play' && !paused && !ws && !state.won) setPause(true)
+  } else if (!config.mute) album.play().catch(() => {})
+})
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  audio()
+  if (modal.open) return
+  const k = e.code
+  if (phase === 'menu') {
+    if (['ArrowDown', 'ArrowUp', 'KeyW', 'KeyS'].includes(k)) {
+      e.preventDefault()
+      select((selection + (['KeyS', 'ArrowDown'].includes(k) ? 1 : 2)) % 3)
+      choices[selection].focus()
+    } else if (k === 'Enter' && !e.repeat && !e.target.closest('#tools')) {
+      e.preventDefault()
+      choices[selection].click()
+    }
+    return
+  }
+  if (phase === 'intro' && ['Enter', 'Space', 'Escape'].includes(k)) {
+    e.preventDefault()
+    if (!e.repeat) skip()
+    return
+  }
+  if (phase !== 'play' || paused || state.won) return
+  if (!e.repeat && k === 'Escape') {
+    e.preventDefault()
+    togglePause(true)
+    return
+  }
+  if (!demo && !e.repeat && k === 'KeyR') {
+    e.preventDefault()
+    reset(state.cp)
+    return
+  }
+  if (controls.flat().includes(k)) {
+    e.preventDefault()
+    if (!e.repeat) {
+      keys.add(k)
+      taps.add(k)
+    }
+  }
+})
+addEventListener('keyup', (e) => keys.delete(e.code))
+function interpolate(now) {
+  if (!oldSnapshot || state.won) return state
+  const f = Math.min(1, Math.max(0, (now - received) / 50))
+  const players = state.players.map((p, i) => {
+    const q = oldSnapshot.players[i]
+    if (Math.hypot(q.x - p.x, q.z - p.z) > 2) return p
+    return {
+      ...p,
+      x: q.x + (p.x - q.x) * f,
+      y: q.y + (p.y - q.y) * f,
+      z: q.z + (p.z - q.z) * f,
+      yaw: q.yaw + (p.yaw - q.yaw) * f,
+    }
+  })
+  return { ...state, players }
+}
+function frame(now) {
+  requestAnimationFrame(frame)
+  if (!state || paused || !['play', 'intro'].includes(phase)) return
+  const dt = Math.min(0.125, Math.max((now - current) / 1000, 0))
+  current = now
+  sceneTime += dt
+  if (phase === 'intro') {
+    const was = introTime
+    introTime += dt
+    for (const [sec, sound] of [
+      [2.48, 'spill'],
+      [3.75, 'light'],
+      [6.72, 'knife'],
+      [8.14, 'fall'],
+      [10.06, 'splash'],
+    ]) {
+      if (was < sec && introTime >= sec) sfx.play(sound)
+    }
+    label($('#line'), view.render(state, sceneTime, dt, introTime))
+    if (introTime >= 14) skip()
+    return
+  }
+  if (ws) {
+    const input = inputs(0)
+    taps.clear()
+    const packed = JSON.stringify(input)
+    if (packed !== previousInput || now - sent > 300) {
+      send({ type: 'input', input })
+      previousInput = packed
+      sent = now
+    }
+    feedback()
+  } else {
+    lag += dt
+    while (lag >= 1 / 60) {
+      step(state, demo ? demo.next().value || [] : [inputs(0), inputs(1)], 1 / 60)
+      feedback()
+      taps.clear()
+      lag -= 1 / 60
+    }
+  }
+  updateHUD(state)
+  view.render(ws ? interpolate(now) : state, sceneTime, dt)
+  if (state.won) {
+    hud.hidden = true
+    celebrate += dt
+    if (celebrate > 4.3) victory()
+  } else if (hud.hidden) {
+    hud.hidden = false
+    celebrate = 0
+  }
+}
+requestAnimationFrame(frame)
